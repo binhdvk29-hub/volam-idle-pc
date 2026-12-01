@@ -1,0 +1,591 @@
+// Renderer Controller — Quản lý 1–8 tab <webview partition="persist:tab_N">, JSON tài khoản, AutoPilot v622 & Cập nhật
+(async function () {
+  const GAME_DATA = window.VLM_GAME_DATA;
+  const GAME_URL = GAME_DATA.GAME_URL;
+
+  let config = null;
+  let injectBundle = '';
+  let activeSingleIndex = 0;
+  const webviewMap = new Map(); // tabIndex -> <webview>
+  const telemetryMap = new Map(); // tabIndex -> last telemetry
+
+  // DOM refs
+  const tabCountSelect = document.getElementById('tabCountSelect');
+  const layoutGroup = document.getElementById('layoutGroup');
+  const fpsGroup = document.getElementById('fpsGroup');
+  const viewModeSelect = document.getElementById('viewModeSelect');
+  const toggleAllAutoBtn = document.getElementById('toggleAllAutoBtn');
+  const singleTabBar = document.getElementById('singleTabBar');
+  const webviewGrid = document.getElementById('webviewGrid');
+  const appVersionBadge = document.getElementById('appVersionBadge');
+
+  // Modals
+  const accountsModal = document.getElementById('accountsModal');
+  const accountsTableWrap = document.getElementById('accountsTableWrap');
+  const autoModal = document.getElementById('autoModal');
+  const updateModal = document.getElementById('updateModal');
+
+  // AutoPilot modal controls
+  const apTabSelect = document.getElementById('apTabSelect');
+  const apEnabled = document.getElementById('apEnabled');
+  const apStealth = document.getElementById('apStealth');
+  const apEnsureCombat = document.getElementById('apEnsureCombat');
+  const apAutoSell = document.getElementById('apAutoSell');
+  const apIdleSec = document.getElementById('apIdleSec');
+  const apDailyGifts = document.getElementById('apDailyGifts');
+  const apQuest = document.getElementById('apQuest');
+  const apDungeon = document.getElementById('apDungeon');
+  const apWeeklyBoss = document.getElementById('apWeeklyBoss');
+  const apAfterDaily = document.getElementById('apAfterDaily');
+  const apFarmMap = document.getElementById('apFarmMap');
+  const apMainSkill = document.getElementById('apMainSkill');
+  const apTowerKite = document.getElementById('apTowerKite');
+
+  // Update controls
+  const updateStatusBox = document.getElementById('updateStatusBox');
+  const downloadUpdateBtn = document.getElementById('downloadUpdateBtn');
+  const installUpdateBtn = document.getElementById('installUpdateBtn');
+
+  // ==================== INIT ====================
+  const ver = await window.vlmAPI.getVersion();
+  appVersionBadge.textContent = `PC v${ver} • v622`;
+
+  config = await window.vlmAPI.loadConfig();
+  injectBundle = await window.vlmAPI.getInjectBundle();
+
+  populateStaticDropdowns();
+  syncTopbarFromConfig();
+  renderGrid();
+  bindEvents();
+  startTelemetryLoop();
+
+  // ==================== DROPDOWNS (39 MAPS + SKILLS 90/150) ====================
+  function populateStaticDropdowns() {
+    apTabSelect.innerHTML = '';
+    for (let i = 0; i < 8; i++) {
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = `Tab ${i + 1} (${config.tabs[i].label || 'Tài khoản ' + (i + 1)})`;
+      apTabSelect.appendChild(opt);
+    }
+
+    apFarmMap.innerHTML = '';
+    GAME_DATA.FARM_MAPS.forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = `${m.zone}:${m.alt}`;
+      opt.textContent = `[${m.levelRange}] ${m.name} (${m.type}) — ${m.zone}:${m.alt}`;
+      apFarmMap.appendChild(opt);
+    });
+
+    apMainSkill.innerHTML = '';
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = '— Tự động / Mặc định (RANGED) —';
+    apMainSkill.appendChild(emptyOpt);
+
+    const grp150 = document.createElement('optgroup');
+    grp150.label = 'Kỹ năng 150 (24 chiêu tấn công)';
+    GAME_DATA.SKILLS_150.forEach((s) => {
+      const opt = document.createElement('option');
+      opt.value = s.name;
+      opt.textContent = `[150 • ${s.range}] ${s.name} (${s.sect})`;
+      grp150.appendChild(opt);
+    });
+    apMainSkill.appendChild(grp150);
+
+    const grp90 = document.createElement('optgroup');
+    grp90.label = 'Kỹ năng 90 (23 chiêu tấn công)';
+    GAME_DATA.SKILLS_90.forEach((s) => {
+      const opt = document.createElement('option');
+      opt.value = s.name;
+      opt.textContent = `[90 • ${s.range}] ${s.name} (${s.sect})`;
+      grp90.appendChild(opt);
+    });
+    apMainSkill.appendChild(grp90);
+  }
+
+  // ==================== TOPBAR SYNC ====================
+  function syncTopbarFromConfig() {
+    tabCountSelect.value = String(config.tabCount);
+    viewModeSelect.value = config.viewMode || 'normal';
+
+    layoutGroup.querySelectorAll('.seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.layout === config.layout);
+    });
+    fpsGroup.querySelectorAll('.seg-btn').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.fps) === Number(config.fpsLimit));
+    });
+
+    updateAllAutoButtonLabel();
+  }
+
+  function updateAllAutoButtonLabel() {
+    const activeTabs = config.tabs.slice(0, config.tabCount);
+    const anyOn = activeTabs.some((t) => t.autopilot?.enabled);
+    toggleAllAutoBtn.textContent = anyOn ? 'Auto Tất Cả: BẬT' : 'Auto Tất Cả: TẮT';
+    toggleAllAutoBtn.classList.toggle('active', anyOn);
+  }
+
+  async function persistAndPushAll() {
+    await window.vlmAPI.saveConfig(config);
+    for (let i = 0; i < config.tabCount; i++) {
+      pushConfigToWebview(i);
+    }
+    updateAllAutoButtonLabel();
+  }
+
+  // ==================== WEBVIEW GRID & PARTITION ISOLATION ====================
+  function renderGrid() {
+    webviewGrid.className = `webview-grid ${config.layout}`;
+    singleTabBar.classList.toggle('hidden', config.layout !== 'single');
+    if (activeSingleIndex >= config.tabCount) activeSingleIndex = 0;
+
+    // Tạo hoặc giữ nguyên các card 0..tabCount-1, xóa card thừa
+    const existingCards = Array.from(webviewGrid.querySelectorAll('.tab-card'));
+    existingCards.forEach((card) => {
+      const idx = Number(card.dataset.index);
+      if (idx >= config.tabCount) {
+        webviewMap.delete(idx);
+        card.remove();
+      }
+    });
+
+    for (let i = 0; i < config.tabCount; i++) {
+      let card = webviewGrid.querySelector(`.tab-card[data-index="${i}"]`);
+      if (!card) {
+        card = createTabCard(i);
+        webviewGrid.appendChild(card);
+      }
+      card.classList.toggle('active-single', config.layout === 'single' && i === activeSingleIndex);
+      refreshTabHeaderStatic(i);
+    }
+
+    renderSingleTabBar();
+  }
+
+  function createTabCard(index) {
+    const tab = config.tabs[index];
+    const card = document.createElement('section');
+    card.className = 'tab-card';
+    card.dataset.index = String(index);
+
+    card.innerHTML = `
+      <div class="tab-header">
+        <div class="tab-meta">
+          <span class="status-dot" id="dot_${index}"></span>
+          <span class="tab-title" id="title_${index}">Tab ${index + 1}</span>
+          <span class="tab-stats" id="stats_${index}">Đang kết nối...</span>
+        </div>
+        <div class="tab-controls">
+          <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt AutoPilot tab này">Auto</button>
+          <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc (#bSellTown)">Bán</button>
+          <button class="btn-mini" id="reloadBtn_${index}" title="Tải lại tab">↻</button>
+          <button class="btn-mini" id="focusBtn_${index}" title="Phóng to tab này">⤢</button>
+        </div>
+      </div>
+      <div class="webview-wrap">
+        <webview
+          id="wv_${index}"
+          src="${GAME_URL}"
+          partition="persist:tab_${index}"
+          allowpopups="false"
+        ></webview>
+      </div>
+    `;
+
+    const wv = card.querySelector('webview');
+    webviewMap.set(index, wv);
+
+    wv.addEventListener('dom-ready', () => {
+      injectIntoWebview(index);
+    });
+    wv.addEventListener('did-finish-load', () => {
+      injectIntoWebview(index);
+    });
+
+    card.querySelector(`#autoBtn_${index}`).addEventListener('click', async () => {
+      config.tabs[index].autopilot.enabled = !config.tabs[index].autopilot.enabled;
+      refreshTabHeaderStatic(index);
+      await persistAndPushAll();
+    });
+
+    card.querySelector(`#sellBtn_${index}`).addEventListener('click', () => {
+      wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.triggerQuickAction("sell")').catch(() => {});
+    });
+
+    card.querySelector(`#reloadBtn_${index}`).addEventListener('click', () => {
+      wv.reload();
+    });
+
+    card.querySelector(`#focusBtn_${index}`).addEventListener('click', async () => {
+      if (config.layout === 'single' && activeSingleIndex === index) {
+        config.layout = 'grid-2x2';
+      } else {
+        config.layout = 'single';
+        activeSingleIndex = index;
+      }
+      syncTopbarFromConfig();
+      renderGrid();
+      await window.vlmAPI.saveConfig(config);
+    });
+
+    return card;
+  }
+
+  function renderSingleTabBar() {
+    if (config.layout !== 'single') return;
+    singleTabBar.innerHTML = '';
+    for (let i = 0; i < config.tabCount; i++) {
+      const tab = config.tabs[i];
+      const tel = telemetryMap.get(i);
+      const pill = document.createElement('button');
+      pill.className = `single-tab-pill ${i === activeSingleIndex ? 'active' : ''}`;
+      const name = tel?.heroName || tab.label || `Tab ${i + 1}`;
+      pill.innerHTML = `<span class="status-dot ${tel?.inGame ? 'online' : ''}"></span><span>${i + 1}. ${escapeHtml(name)}</span>`;
+      pill.addEventListener('click', () => {
+        activeSingleIndex = i;
+        renderGrid();
+      });
+      singleTabBar.appendChild(pill);
+    }
+  }
+
+  function refreshTabHeaderStatic(index) {
+    const tab = config.tabs[index];
+    const autoBtn = document.getElementById(`autoBtn_${index}`);
+    if (autoBtn) {
+      autoBtn.classList.toggle('on', Boolean(tab.autopilot.enabled));
+      autoBtn.textContent = tab.autopilot.enabled ? 'Auto: ON' : 'Auto';
+    }
+  }
+
+  async function injectIntoWebview(index) {
+    const wv = webviewMap.get(index);
+    if (!wv || !injectBundle) return;
+    try {
+      await wv.executeJavaScript(injectBundle);
+      await pushConfigToWebview(index);
+    } catch (_) {}
+  }
+
+  async function pushConfigToWebview(index) {
+    const wv = webviewMap.get(index);
+    const tab = config.tabs[index];
+    if (!wv || !tab) return;
+    const payload = {
+      tabIndex: index,
+      username: tab.username,
+      password: tab.password,
+      characterSlot: tab.characterSlot,
+      autoLogin: tab.autoLogin,
+      fpsLimit: config.fpsLimit,
+      viewMode: config.viewMode,
+      autopilot: tab.autopilot
+    };
+    try {
+      await wv.executeJavaScript(`window.__VLM_PC_BRIDGE__?.updateConfig(${JSON.stringify(payload)})`);
+    } catch (_) {}
+  }
+
+  // ==================== TELEMETRY LOOP ====================
+  function startTelemetryLoop() {
+    setInterval(async () => {
+      for (let i = 0; i < config.tabCount; i++) {
+        const wv = webviewMap.get(i);
+        if (!wv) continue;
+        try {
+          const tel = await wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.getStatus()');
+          if (tel) {
+            telemetryMap.set(i, tel);
+            renderTabTelemetry(i, tel);
+          }
+        } catch (_) {}
+      }
+      if (config.layout === 'single') renderSingleTabBar();
+    }, 2200);
+  }
+
+  function renderTabTelemetry(index, tel) {
+    const dot = document.getElementById(`dot_${index}`);
+    const title = document.getElementById(`title_${index}`);
+    const stats = document.getElementById(`stats_${index}`);
+    if (!dot || !title || !stats) return;
+
+    dot.classList.remove('online', 'error');
+    if (tel.loginBlockedReason) dot.classList.add('error');
+    else if (tel.inGame) dot.classList.add('online');
+
+    const tabLabel = config.tabs[index].label || `Tab ${index + 1}`;
+    if (tel.inGame) {
+      title.textContent = `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`;
+      const parts = [];
+      if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/200`);
+      if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
+      if (tel.phucDuyen !== null) parts.push(`PD ${tel.phucDuyen}`);
+      if (tel.lastActionText) parts.push(tel.lastActionText);
+      stats.textContent = parts.join(' • ');
+    } else {
+      title.textContent = `Tab ${index + 1} — ${tabLabel}`;
+      stats.textContent = tel.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : tel.phase;
+    }
+  }
+
+  // ==================== ACCOUNTS MODAL (JSON + SLOT 1-3) ====================
+  function openAccountsModal() {
+    const rows = config.tabs.map((t, i) => `
+      <tr>
+        <td><strong>Tab ${i + 1}</strong></td>
+        <td><input type="text" data-acc-field="label" data-idx="${i}" value="${escapeAttr(t.label)}" /></td>
+        <td><input type="text" data-acc-field="username" data-idx="${i}" value="${escapeAttr(t.username)}" placeholder="Tài khoản" /></td>
+        <td><input type="password" data-acc-field="password" data-idx="${i}" value="${escapeAttr(t.password)}" placeholder="Mật khẩu" /></td>
+        <td>
+          <select data-acc-field="characterSlot" data-idx="${i}">
+            <option value="0" ${t.characterSlot === 0 ? 'selected' : ''}>Ô 1</option>
+            <option value="1" ${t.characterSlot === 1 ? 'selected' : ''}>Ô 2</option>
+            <option value="2" ${t.characterSlot === 2 ? 'selected' : ''}>Ô 3</option>
+          </select>
+        </td>
+        <td style="text-align:center;">
+          <input type="checkbox" data-acc-field="autoLogin" data-idx="${i}" ${t.autoLogin ? 'checked' : ''} />
+        </td>
+        <td>
+          <button class="btn-mini" data-clear-session="${i}" title="Xóa cookie & localStorage riêng của tab này">Xóa phiên</button>
+        </td>
+      </tr>
+    `).join('');
+
+    accountsTableWrap.innerHTML = `
+      <table class="acc-table">
+        <thead>
+          <tr>
+            <th>Tab</th>
+            <th>Nhãn gợi nhớ</th>
+            <th>Username</th>
+            <th>Password</th>
+            <th>Nhân vật</th>
+            <th>Tự login</th>
+            <th>Phiên</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+
+    accountsTableWrap.querySelectorAll('[data-clear-session]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.dataset.clearSession);
+        const res = await window.vlmAPI.clearTabSession(idx);
+        if (res.ok) {
+          btn.textContent = 'Đã xóa';
+          const wv = webviewMap.get(idx);
+          if (wv) wv.reload();
+        }
+      });
+    });
+
+    accountsModal.classList.remove('hidden');
+  }
+
+  function readAccountsFormIntoConfig() {
+    for (let i = 0; i < 8; i++) {
+      const q = (f) => accountsTableWrap.querySelector(`[data-acc-field="${f}"][data-idx="${i}"]`);
+      if (!q('label')) continue;
+      config.tabs[i].label = q('label').value.trim() || `Tài khoản ${i + 1}`;
+      config.tabs[i].username = q('username').value.trim();
+      config.tabs[i].password = q('password').value;
+      config.tabs[i].characterSlot = Number(q('characterSlot').value) || 0;
+      config.tabs[i].autoLogin = Boolean(q('autoLogin').checked);
+    }
+  }
+
+  // ==================== AUTOPILOT MODAL ====================
+  function loadAutoFormForTab(index) {
+    const ap = config.tabs[index].autopilot;
+    apEnabled.checked = Boolean(ap.enabled);
+    apStealth.checked = ap.stealthMode !== false;
+    apEnsureCombat.checked = ap.ensureAutoCombat !== false;
+    apAutoSell.checked = Boolean(ap.autoSellTown);
+    apIdleSec.value = String(ap.autoCloseIdleSec ?? 12);
+    apDailyGifts.checked = ap.doDailyGifts !== false;
+    apQuest.checked = ap.doQuestHelper !== false;
+    apDungeon.checked = ap.doDungeon !== false;
+    apWeeklyBoss.checked = ap.doWeeklyBoss !== false;
+    apAfterDaily.value = ap.afterDailyMode || 'farm';
+    apFarmMap.value = `${ap.farmZone || 0}:${ap.farmAlt || 0}`;
+    apMainSkill.value = ap.mainSkillName || '';
+    apTowerKite.value = ap.towerKiteMode || 'auto';
+  }
+
+  function collectAutoForm() {
+    const [z, a] = (apFarmMap.value || '0:0').split(':').map(Number);
+    return {
+      enabled: apEnabled.checked,
+      stealthMode: apStealth.checked,
+      ensureAutoCombat: apEnsureCombat.checked,
+      autoSellTown: apAutoSell.checked,
+      autoCloseIdleSec: Math.max(0, Number(apIdleSec.value) || 12),
+      doDailyGifts: apDailyGifts.checked,
+      doQuestHelper: apQuest.checked,
+      doDungeon: apDungeon.checked,
+      doWeeklyBoss: apWeeklyBoss.checked,
+      afterDailyMode: apAfterDaily.value,
+      farmZone: Number.isFinite(z) ? z : 0,
+      farmAlt: Number.isFinite(a) ? a : 0,
+      mainSkillName: apMainSkill.value,
+      towerKiteMode: apTowerKite.value
+    };
+  }
+
+  // ==================== EVENTS ====================
+  function bindEvents() {
+    tabCountSelect.addEventListener('change', async () => {
+      config.tabCount = Number(tabCountSelect.value);
+      renderGrid();
+      await persistAndPushAll();
+    });
+
+    layoutGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        config.layout = btn.dataset.layout;
+        syncTopbarFromConfig();
+        renderGrid();
+        await window.vlmAPI.saveConfig(config);
+      });
+    });
+
+    fpsGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        config.fpsLimit = Number(btn.dataset.fps);
+        syncTopbarFromConfig();
+        await persistAndPushAll();
+      });
+    });
+
+    viewModeSelect.addEventListener('change', async () => {
+      config.viewMode = viewModeSelect.value;
+      await persistAndPushAll();
+    });
+
+    toggleAllAutoBtn.addEventListener('click', async () => {
+      const activeTabs = config.tabs.slice(0, config.tabCount);
+      const nextState = !activeTabs.some((t) => t.autopilot.enabled);
+      for (let i = 0; i < config.tabCount; i++) {
+        config.tabs[i].autopilot.enabled = nextState;
+        refreshTabHeaderStatic(i);
+      }
+      await persistAndPushAll();
+    });
+
+    document.getElementById('openAccountsBtn').addEventListener('click', openAccountsModal);
+    document.getElementById('openAutoConfigBtn').addEventListener('click', () => {
+      populateStaticDropdowns();
+      const idx = Number(apTabSelect.value) || 0;
+      loadAutoFormForTab(idx);
+      autoModal.classList.remove('hidden');
+    });
+    document.getElementById('openUpdateBtn').addEventListener('click', () => {
+      updateModal.classList.remove('hidden');
+    });
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById(btn.dataset.close)?.classList.add('hidden');
+      });
+    });
+
+    document.getElementById('saveAccountsBtn').addEventListener('click', async () => {
+      readAccountsFormIntoConfig();
+      await persistAndPushAll();
+      accountsModal.classList.add('hidden');
+    });
+
+    document.getElementById('exportJsonBtn').addEventListener('click', async () => {
+      readAccountsFormIntoConfig();
+      const payload = {
+        format: 'volam-idle-pc-accounts-v1',
+        exportedAt: new Date().toISOString(),
+        accounts: config.tabs.map((t) => ({
+          index: t.index,
+          label: t.label,
+          username: t.username,
+          password: t.password,
+          characterSlot: t.characterSlot,
+          autoLogin: t.autoLogin
+        }))
+      };
+      await window.vlmAPI.exportAccountsJson(payload);
+    });
+
+    document.getElementById('importJsonBtn').addEventListener('click', async () => {
+      const res = await window.vlmAPI.importAccountsJson();
+      if (!res.ok || !res.data) return;
+      const list = Array.isArray(res.data) ? res.data : res.data.accounts;
+      if (!Array.isArray(list)) return;
+      list.slice(0, 8).forEach((item, i) => {
+        const idx = typeof item.index === 'number' && item.index >= 0 && item.index < 8 ? item.index : i;
+        config.tabs[idx].label = item.label || config.tabs[idx].label;
+        config.tabs[idx].username = item.username || '';
+        config.tabs[idx].password = item.password || '';
+        config.tabs[idx].characterSlot = [0, 1, 2].includes(Number(item.characterSlot)) ? Number(item.characterSlot) : 0;
+        config.tabs[idx].autoLogin = Boolean(item.autoLogin);
+      });
+      await persistAndPushAll();
+      openAccountsModal();
+    });
+
+    apTabSelect.addEventListener('change', () => {
+      loadAutoFormForTab(Number(apTabSelect.value) || 0);
+    });
+
+    document.getElementById('saveSingleAutoBtn').addEventListener('click', async () => {
+      const idx = Number(apTabSelect.value) || 0;
+      config.tabs[idx].autopilot = {
+        ...config.tabs[idx].autopilot,
+        ...collectAutoForm()
+      };
+      refreshTabHeaderStatic(idx);
+      await persistAndPushAll();
+      autoModal.classList.add('hidden');
+    });
+
+    document.getElementById('applyAllTabsAutoBtn').addEventListener('click', async () => {
+      const common = collectAutoForm();
+      for (let i = 0; i < 8; i++) {
+        config.tabs[i].autopilot = {
+          ...config.tabs[i].autopilot,
+          ...common
+        };
+        refreshTabHeaderStatic(i);
+      }
+      await persistAndPushAll();
+      autoModal.classList.add('hidden');
+    });
+
+    // Updater
+    document.getElementById('checkUpdateNowBtn').addEventListener('click', () => {
+      window.vlmAPI.checkUpdate();
+    });
+    downloadUpdateBtn.addEventListener('click', () => {
+      window.vlmAPI.downloadUpdate();
+    });
+    installUpdateBtn.addEventListener('click', () => {
+      window.vlmAPI.installUpdate();
+    });
+
+    window.vlmAPI.onUpdaterStatus((payload) => {
+      updateStatusBox.textContent = payload.message || '';
+      downloadUpdateBtn.classList.toggle('hidden', payload.state !== 'available');
+      installUpdateBtn.classList.toggle('hidden', payload.state !== 'downloaded');
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function escapeAttr(str) {
+    return escapeHtml(str);
+  }
+})();

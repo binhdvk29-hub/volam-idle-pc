@@ -1,0 +1,49 @@
+name: Build Windows EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Tự động phát hành lên GitHub Releases (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows EXE (Release on Tag)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --publish always
+
+      - name: Build Windows EXE (Artifact Only)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && github.event.inputs.publish_release != 'true' }}
+        run: npm run dist
+
+      - name: Upload EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoLamIdleManager-Windows-EXE
+          path: |
+            dist/*.exe
+            dist/latest.yml
+          if-no-files-found: error

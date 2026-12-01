@@ -1,0 +1,738 @@
+// AutoPilot v622 + Stealth Mode + Auto Login + Direct localStorage Telemetry
+// Dành riêng cho https://volam-idle.duckdns.org/ (bản v622 — không dùng #vlmAuto)
+(function () {
+  if (window.__VLM_PC_BRIDGE__) return;
+
+  const STEALTH_STYLE_ID = '__vlm_stealth_ui_css';
+  const VIEW_MODE_STYLE_ID = '__vlm_view_mode_css';
+
+  const state = {
+    config: {
+      tabIndex: 0,
+      username: '',
+      password: '',
+      characterSlot: 0,
+      autoLogin: false,
+      fpsLimit: 30,
+      viewMode: 'normal',
+      autopilot: {
+        enabled: false,
+        stealthMode: true,
+        autoCloseIdleSec: 12,
+        doDailyGifts: true,
+        doQuestHelper: true,
+        doDungeon: true,
+        doWeeklyBoss: true,
+        afterDailyMode: 'farm',
+        farmZone: 0,
+        farmAlt: 0,
+        mainSkillName: '',
+        towerKiteMode: 'auto',
+        autoSellTown: false,
+        autoRide: false,
+        ensureAutoCombat: true
+      }
+    },
+    // Trạng thái nội bộ
+    busy: false,
+    lastHumanAt: Date.now(),
+    loadingLastCount: '',
+    loadingStuckSince: 0,
+    loadingRetryCount: 0,
+    loadingLastRetryAt: 0,
+    lastLoginSubmitAt: 0,
+    loginBlockedReason: '',
+    lastDailyGiftAt: 0,
+    lastDungeonCheckAt: 0,
+    lastWeeklyBossCheckAt: 0,
+    lastMapCheckAt: 0,
+    lastSellAt: 0,
+    lastActionText: 'Sẵn sàng',
+    lastError: ''
+  };
+
+  // ==================== FPS LIMITER (30 / 60) ====================
+  const nativeRAF = window.requestAnimationFrame.bind(window);
+  let lastFrameTime = 0;
+  window.requestAnimationFrame = function (cb) {
+    const limit = Number(state.config.fpsLimit) || 60;
+    if (limit >= 60) {
+      return nativeRAF(cb);
+    }
+    const minInterval = 1000 / limit;
+    return nativeRAF(function (ts) {
+      if (ts - lastFrameTime >= minInterval - 1.5) {
+        lastFrameTime = ts;
+        cb(ts);
+      } else {
+        setTimeout(() => nativeRAF(cb), Math.max(1, minInterval - (ts - lastFrameTime)));
+      }
+    });
+  };
+
+  // ==================== VIEW MODE CSS ====================
+  function applyViewMode(mode) {
+    let styleEl = document.getElementById(VIEW_MODE_STYLE_ID);
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = VIEW_MODE_STYLE_ID;
+      document.head.appendChild(styleEl);
+    }
+
+    if (mode === 'compact') {
+      styleEl.textContent = `
+        #panel { max-height: 220px !important; }
+      `;
+    } else if (mode === 'hide-map') {
+      styleEl.textContent = `
+        canvas, .map-bg, #mapCanvas { opacity: 0.06 !important; filter: grayscale(1) !important; }
+        * { text-shadow: none !important; box-shadow: none !important; }
+      `;
+    } else if (mode === 'ultra-light') {
+      styleEl.textContent = `
+        canvas, .map-bg, #mapCanvas, video { visibility: hidden !important; opacity: 0 !important; }
+        *, *::before, *::after {
+          animation: none !important;
+          transition: none !important;
+          text-shadow: none !important;
+          box-shadow: none !important;
+        }
+      `;
+    } else {
+      styleEl.textContent = '';
+    }
+  }
+
+  // ==================== HELPERS ====================
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function isVisible(el) {
+    if (!el) return false;
+    if (el.hidden) return false;
+    const cs = window.getComputedStyle(el);
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function safeClick(el) {
+    if (!el) return false;
+    try {
+      el.click();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setInputValue(el, value) {
+    if (!el) return;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+    if (setter) {
+      setter.call(el, value);
+    } else {
+      el.value = value;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function setAction(text) {
+    state.lastActionText = text;
+  }
+
+  // ==================== STEALTH MODE & IDLE AUTO-CLOSE ====================
+  function enableStealthCss() {
+    if (!state.config.autopilot.stealthMode) return;
+    if (document.getElementById(STEALTH_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STEALTH_STYLE_ID;
+    style.textContent = `
+      #modal, #u20zl, #mswMenu, #panel {
+        opacity: 0 !important;
+        pointer-events: none !important;
+        transition: none !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function disableStealthCss() {
+    const el = document.getElementById(STEALTH_STYLE_ID);
+    if (el) el.remove();
+  }
+
+  function closeAllOverlays() {
+    const mClose = document.getElementById('mClose');
+    const modal = document.getElementById('modal');
+    if (modal && !modal.classList.contains('hidden') && isVisible(mClose)) {
+      safeClick(mClose);
+    } else if (modal && !modal.classList.contains('hidden')) {
+      modal.classList.add('hidden');
+    }
+
+    const u20zl = document.getElementById('u20zl');
+    if (u20zl && !u20zl.classList.contains('hidden')) {
+      u20zl.classList.add('hidden');
+    }
+
+    const mswMenu = document.getElementById('mswMenu');
+    if (mswMenu && !mswMenu.classList.contains('hidden')) {
+      mswMenu.classList.add('hidden');
+    }
+  }
+
+  async function withStealth(fn) {
+    enableStealthCss();
+    try {
+      return await fn();
+    } finally {
+      closeAllOverlays();
+      await sleep(80);
+      disableStealthCss();
+    }
+  }
+
+  // Theo dõi thao tác thật của người chơi (isTrusted !== false)
+  ['pointerdown', 'keydown'].forEach((evt) => {
+    window.addEventListener(
+      evt,
+      (e) => {
+        if (e && e.isTrusted !== false) {
+          state.lastHumanAt = Date.now();
+        }
+      },
+      true
+    );
+  });
+
+  function checkIdleAutoClose() {
+    if (state.busy) return;
+    const idleSec = Number(state.config.autopilot.autoCloseIdleSec) || 12;
+    if (idleSec <= 0) return;
+    if (Date.now() - state.lastHumanAt < idleSec * 1000) return;
+
+    // Đóng modal / menu đang mở
+    const modal = document.getElementById('modal');
+    if (modal && !modal.classList.contains('hidden')) {
+      const mClose = document.getElementById('mClose');
+      if (mClose) safeClick(mClose);
+      else modal.classList.add('hidden');
+    }
+
+    const u20zl = document.getElementById('u20zl');
+    if (u20zl && !u20zl.classList.contains('hidden')) {
+      u20zl.classList.add('hidden');
+    }
+
+    const mswMenu = document.getElementById('mswMenu');
+    if (mswMenu && !mswMenu.classList.contains('hidden')) {
+      mswMenu.classList.add('hidden');
+    }
+
+    // Thu gọn #panel nếu đang bung che sân đấu
+    const panel = document.getElementById('panel');
+    const compactBtn = document.getElementById('compactBtn');
+    if (panel && compactBtn && isVisible(panel)) {
+      const rect = panel.getBoundingClientRect();
+      if (rect.height > 180 && !panel.classList.contains('compact') && !panel.classList.contains('collapsed')) {
+        safeClick(compactBtn);
+      }
+    }
+  }
+
+  // ==================== ĐỌC TRẠNG THÁI TRỰC TIẾP TỪ LOCALSTORAGE + DOM ====================
+  function readSaveState() {
+    try {
+      const slotRaw = sessionStorage.getItem('jxidle_in') || localStorage.getItem('jxidle_slot') || '0';
+      const slot = Number(slotRaw) || 0;
+      const key = slot === 0 ? 'jxidle' : 'jxidle_' + (slot + 1);
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const save = typeof parsed.d === 'string' ? JSON.parse(parsed.d) : parsed;
+      return { slot, key, save };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isInGame() {
+    const app = document.getElementById('app');
+    const loading = document.getElementById('appLoading');
+    const gate = document.getElementById('accountGate');
+    const csel = document.getElementById('csel');
+    const heroName = document.getElementById('heroName');
+    const loadingHidden = !loading || loading.hidden || !isVisible(loading);
+    const gateHidden = !gate || !isVisible(gate);
+    const cselHidden = !csel || !isVisible(csel);
+    return Boolean(app && loadingHidden && gateHidden && cselHidden && heroName && heroName.textContent.trim().length > 0);
+  }
+
+  function readTelemetry() {
+    const inGame = isInGame();
+    const saveWrap = readSaveState();
+    const s = saveWrap?.save || null;
+    const textOf = (id) => document.getElementById(id)?.textContent?.trim() || '';
+
+    let phase = 'Đang tải...';
+    if (inGame) phase = 'Trong game';
+    else if (isVisible(document.getElementById('tabLockBox'))) phase = 'Khóa trùng tab';
+    else if (isVisible(document.getElementById('csel'))) phase = 'Chọn nhân vật';
+    else if (isVisible(document.getElementById('accountGate'))) phase = 'Cổng đăng nhập';
+    else if (isVisible(document.getElementById('appLoading'))) {
+      const cnt = document.querySelector('#appLoading [data-loading-count]')?.textContent?.trim() || '';
+      phase = cnt ? `Đang tải (${cnt})` : 'Đang tải tài nguyên';
+    }
+
+    return {
+      inGame,
+      phase,
+      heroName: textOf('heroName'),
+      level: s?.lvl ?? textOf('lv'),
+      mode: s?.mode || '',
+      stage: textOf('stageLbl'),
+      gold: textOf('gold'),
+      knb: s?.knb ?? textOf('knbTop'),
+      hp: textOf('hpTxt'),
+      mp: textOf('mpTxt'),
+      xp: textOf('xpTxt'),
+      power: textOf('pwS'),
+      dtToday: s?.dt?.today ?? null,
+      phucDuyen: s?.rw?.fd ?? null,
+      wbTries: s?.rw?.wbTries ?? null,
+      wbRank: s?.rw?.wbRank ?? null,
+      wbClaimed: s?.rw?.wbClaimed ?? null,
+      invCount: Array.isArray(s?.inv) ? s.inv.length : null,
+      slot: saveWrap?.slot ?? state.config.characterSlot,
+      autopilotEnabled: Boolean(state.config.autopilot.enabled),
+      loginBlockedReason: state.loginBlockedReason,
+      lastActionText: state.lastActionText
+    };
+  }
+
+  // ==================== AUTO LOGIN & LOADING RECOVERY ====================
+  function handleLoadingScreen() {
+    const loading = document.getElementById('appLoading');
+    if (!loading || !isVisible(loading)) {
+      state.loadingLastCount = '';
+      state.loadingStuckSince = 0;
+      state.loadingRetryCount = 0;
+      return false;
+    }
+
+    const countText = loading.querySelector('[data-loading-count]')?.textContent?.trim() || '';
+    const now = Date.now();
+    if (countText !== state.loadingLastCount) {
+      state.loadingLastCount = countText;
+      state.loadingStuckSince = now;
+      return true;
+    }
+
+    // Nếu kẹt quá 5 giây
+    if (state.loadingStuckSince && now - state.loadingStuckSince > 5000) {
+      const retryBtn = loading.querySelector('button:not([hidden])');
+      if (state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 4000) {
+        if (retryBtn) {
+          safeClick(retryBtn);
+          state.loadingRetryCount += 1;
+          state.loadingLastRetryAt = now;
+          setAction(`Thử tải lại tài nguyên (${state.loadingRetryCount}/2)`);
+        }
+      } else if (state.loadingRetryCount >= 2 && now - state.loadingLastRetryAt >= 4000) {
+        const m = countText.match(/(\d+)\s*\/\s*(\d+)/);
+        const loadedNum = m ? Number(m[1]) : 0;
+        if (loadedNum > 0) {
+          try {
+            window.localGameLoading?.finish?.();
+          } catch (_) {}
+          loading.hidden = true;
+          loading.style.display = 'none';
+          setAction('Bỏ qua file kẹt, vào thẳng game');
+        }
+      }
+    }
+    return true;
+  }
+
+  function handleTabLock() {
+    const box = document.getElementById('tabLockBox');
+    if (!box || !isVisible(box)) return false;
+    const btn = document.getElementById('tabGo');
+    if (btn) {
+      safeClick(btn);
+      setAction('Tự mở khóa trùng tab (#tabGo)');
+    }
+    return true;
+  }
+
+  function handleAccountGate() {
+    const gate = document.getElementById('accountGate');
+    if (!gate || !isVisible(gate)) {
+      state.loginBlockedReason = '';
+      return false;
+    }
+
+    const msgEl = gate.querySelector('.account-message');
+    const msgText = msgEl?.textContent?.trim() || '';
+    if (/không đúng|quá nhiều lần/i.test(msgText)) {
+      state.loginBlockedReason = msgText;
+      setAction(`Dừng đăng nhập: ${msgText}`);
+      return true;
+    }
+
+    if (!state.config.autoLogin || !state.config.username || !state.config.password) {
+      return true;
+    }
+
+    const now = Date.now();
+    if (now - state.lastLoginSubmitAt < 6000) return true;
+
+    const uInput = document.getElementById('accountUsername') || gate.querySelector('input[name="username"]');
+    const pInput = document.getElementById('accountPassword') || gate.querySelector('input[name="password"]');
+    const submitBtn = gate.querySelector('#accountForm button.primary[type="submit"], button.primary[type="submit"]');
+
+    if (uInput && pInput && submitBtn) {
+      setInputValue(uInput, state.config.username);
+      setInputValue(pInput, state.config.password);
+      state.lastLoginSubmitAt = now;
+      safeClick(submitBtn);
+      setAction(`Đang tự đăng nhập (${state.config.username})...`);
+    }
+    return true;
+  }
+
+  function handleCharSelect() {
+    const csel = document.getElementById('csel');
+    if (!csel || !isVisible(csel)) return false;
+    if (!state.config.autoLogin) return true;
+
+    const wantSlot = [0, 1, 2].includes(Number(state.config.characterSlot))
+      ? Number(state.config.characterSlot)
+      : 0;
+
+    let slotEl = csel.querySelector(`.cs-slot[data-i="${wantSlot}"]:not(.empty)`);
+    if (!slotEl) {
+      slotEl = csel.querySelector('.cs-slot:not(.empty)');
+    }
+    const goBtn = document.getElementById('csGo');
+    if (slotEl && goBtn) {
+      safeClick(slotEl);
+      setTimeout(() => safeClick(goBtn), 250);
+      setAction(`Vào nhân vật Ô ${wantSlot + 1}`);
+    }
+    return true;
+  }
+
+  // ==================== AUTOPILOT v622 ACTIONS ====================
+  async function switchMode(targetMode) {
+    const mswBtn = document.getElementById('mswBtn');
+    if (!mswBtn) return false;
+    safeClick(mswBtn);
+    await sleep(180);
+    const btn = document.querySelector(`#mswMenu button[data-msw="${targetMode}"]`);
+    if (btn) {
+      safeClick(btn);
+      await sleep(200);
+      setAction(`Chuyển chế độ: ${targetMode}`);
+      return true;
+    }
+    return false;
+  }
+
+  async function selectFarmMap(zoneIndex, altIndex) {
+    const zoneBtn = document.getElementById('u20zone');
+    if (!zoneBtn) return false;
+    safeClick(zoneBtn);
+    await sleep(220);
+
+    const zl = document.getElementById('u20zl');
+    if (!zl) return false;
+
+    let target = null;
+    if (Number(altIndex) > 0) {
+      target = zl.querySelector(`[data-za="${zoneIndex}:${altIndex}"]`);
+    }
+    if (!target) {
+      target = zl.querySelector(`.zrow[data-z="${zoneIndex}"]`);
+    }
+    if (target) {
+      safeClick(target);
+      await sleep(200);
+      setAction(`Chọn map luyện công (${zoneIndex}:${altIndex})`);
+      return true;
+    }
+    return false;
+  }
+
+  async function runDailyGifts() {
+    const giftBtn = document.getElementById('giftBtn');
+    if (!giftBtn) return;
+
+    await withStealth(async () => {
+      safeClick(giftBtn);
+      await sleep(260);
+
+      // 1. Điểm danh
+      const loginTab = document.querySelector('#giftTabs button[data-g="login"]');
+      if (loginTab) {
+        safeClick(loginTab);
+        await sleep(200);
+        const claimBtns = document.querySelectorAll('#modal button:not(:disabled)');
+        claimBtns.forEach((b) => {
+          const t = (b.textContent || '').trim();
+          if (/điểm danh|nhận/i.test(t) && b.id !== 'mClose') safeClick(b);
+        });
+        await sleep(180);
+      }
+
+      // 2. Mốc cấp (#gLvAll)
+      const lvmsTab = document.querySelector('#giftTabs button[data-g="lvms"]');
+      if (lvmsTab) {
+        safeClick(lvmsTab);
+        await sleep(200);
+        const lvAll = document.getElementById('gLvAll');
+        if (lvAll && !lvAll.disabled) {
+          safeClick(lvAll);
+          await sleep(180);
+        }
+      }
+
+      // 3. Mở rương Phúc Duyên
+      const chestTab = document.querySelector('#giftTabs button[data-g="chest"]');
+      if (chestTab) {
+        safeClick(chestTab);
+        await sleep(200);
+        const openBtns = document.querySelectorAll('#modal button:not(:disabled)');
+        openBtns.forEach((b) => {
+          const t = (b.textContent || '').trim();
+          if (/mở|nhận/i.test(t) && b.id !== 'mClose') safeClick(b);
+        });
+        await sleep(180);
+      }
+    });
+
+    state.lastDailyGiftAt = Date.now();
+    setAction('Đã kiểm tra Điểm danh / Mốc cấp / Rương');
+  }
+
+  async function runWeeklyBoss(save) {
+    const actBtn = document.getElementById('actBtn');
+    if (!actBtn) return false;
+
+    let entered = false;
+    await withStealth(async () => {
+      safeClick(actBtn);
+      await sleep(250);
+      const wbTab = document.querySelector('#actTabs button[data-a="wb"]');
+      if (!wbTab) return;
+      safeClick(wbTab);
+      await sleep(220);
+
+      const wbClaim = document.getElementById('wbClaim');
+      if (wbClaim && !wbClaim.disabled && isVisible(wbClaim)) {
+        safeClick(wbClaim);
+        await sleep(220);
+        setAction('Nhận rương Boss tuần (#wbClaim)');
+      }
+
+      const wbGo = document.getElementById('wbGo');
+      if (wbGo && !wbGo.disabled && (save?.rw?.wbTries === undefined || Number(save?.rw?.wbTries) > 0)) {
+        safeClick(wbGo);
+        entered = true;
+        await sleep(250);
+        setAction('Khiêu chiến Boss tuần (#wbGo)');
+      }
+    });
+
+    state.lastWeeklyBossCheckAt = Date.now();
+    return entered;
+  }
+
+  async function runDungeonCheck() {
+    const actBtn = document.getElementById('actBtn');
+    if (!actBtn) return false;
+
+    let entered = false;
+    await withStealth(async () => {
+      safeClick(actBtn);
+      await sleep(250);
+      const dgTab = document.querySelector('#actTabs button[data-a="dg"]');
+      if (!dgTab) return;
+      safeClick(dgTab);
+      await sleep(220);
+
+      // Tìm nút vào phó bản khả dụng trong modal
+      const btns = Array.from(document.querySelectorAll('#modal button:not(:disabled)'));
+      const goBtn = btns.find((b) => b.id !== 'mClose' && /vào|khiêu chiến|bắt đầu/i.test(b.textContent || ''));
+      if (goBtn) {
+        safeClick(goBtn);
+        entered = true;
+        await sleep(250);
+        setAction('Đang đi Phó bản (dg)');
+      }
+    });
+
+    state.lastDungeonCheckAt = Date.now();
+    return entered;
+  }
+
+  function resolveCombatRange() {
+    const ap = state.config.autopilot;
+    if (ap.towerKiteMode === 'melee') return 'MELEE';
+    if (ap.towerKiteMode === 'ranged') return 'RANGED';
+    if (ap.towerKiteMode === 'off') return 'OFF';
+
+    // Tự nhận diện theo danh sách kỹ năng 90/150 trong VLM_GAME_DATA
+    const data = window.VLM_GAME_DATA;
+    if (data && ap.mainSkillName) {
+      const found = data.ALL_ATTACK_SKILLS.find((s) => s.name === ap.mainSkillName);
+      if (found) return found.range;
+    }
+    return 'RANGED';
+  }
+
+  function ensureAutoCombatEnabled() {
+    if (!state.config.autopilot.ensureAutoCombat) return;
+    const ctrlBtn = document.getElementById('ctrlBtn');
+    if (!ctrlBtn) return;
+    const txt = (ctrlBtn.textContent || '').trim();
+    if (/manual|thủ công|tắt/i.test(txt)) {
+      safeClick(ctrlBtn);
+      setAction('Bật lại Auto chiến đấu (#ctrlBtn)');
+    }
+  }
+
+  async function runAutoPilotTick() {
+    if (state.busy) return;
+    if (!state.config.autopilot.enabled) return;
+    if (!isInGame()) return;
+
+    state.busy = true;
+    try {
+      const ap = state.config.autopilot;
+      const saveWrap = readSaveState();
+      const save = saveWrap?.save || {};
+      const now = Date.now();
+
+      ensureAutoCombatEnabled();
+
+      // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món
+      if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 && now - state.lastSellAt > 120000) {
+        const sellBtn = document.getElementById('bSellTown');
+        if (sellBtn) {
+          safeClick(sellBtn);
+          state.lastSellAt = now;
+          setAction('Bán đồ không khớp lọc (#bSellTown)');
+          await sleep(300);
+        }
+      }
+
+      // 1. Điểm danh / Mốc cấp / Rương Phúc Duyên (kiểm tra mỗi 30 phút)
+      if (ap.doDailyGifts && now - state.lastDailyGiftAt > 30 * 60 * 1000) {
+        await runDailyGifts();
+        return;
+      }
+
+      // 2. Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong 200 vòng hôm nay)
+      const dtToday = Number(save?.dt?.today ?? 200);
+      if (ap.doQuestHelper && dtToday < 200) {
+        if (save.mode !== 'quest') {
+          await withStealth(() => switchMode('quest'));
+        } else {
+          setAction(`Đang chạy Dã Tẩu (${dtToday}/200)`);
+        }
+        return;
+      }
+
+      // 3. Phó bản (kiểm tra mỗi 20 phút nếu không đang trong dg)
+      if (ap.doDungeon && save.mode !== 'dg' && now - state.lastDungeonCheckAt > 20 * 60 * 1000) {
+        const enteredDg = await runDungeonCheck();
+        if (enteredDg) return;
+      }
+      if (save.mode === 'dg') {
+        setAction('Đang đánh Phó bản');
+        return;
+      }
+
+      // 4. Boss tuần (kiểm tra mỗi 25 phút nếu còn lượt hoặc chưa nhận rương)
+      const hasWbWork = save?.rw && (!save.rw.wbClaimed || Number(save.rw.wbTries || 0) > 0);
+      if (ap.doWeeklyBoss && hasWbWork && now - state.lastWeeklyBossCheckAt > 25 * 60 * 1000) {
+        const enteredWb = await runWeeklyBoss(save);
+        if (enteredWb) return;
+      }
+
+      // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp
+      if (ap.afterDailyMode === 'tower') {
+        if (save.mode !== 'tower') {
+          await withStealth(() => switchMode('tower'));
+        } else {
+          const rangeType = resolveCombatRange();
+          setAction(`Đang Leo Tháp (Kiểu đánh: ${rangeType})`);
+        }
+      } else {
+        if (save.mode !== 'farm') {
+          await withStealth(() => switchMode('farm'));
+        }
+        if (now - state.lastMapCheckAt > 60 * 1000) {
+          await withStealth(() => selectFarmMap(Number(ap.farmZone) || 0, Number(ap.farmAlt) || 0));
+          state.lastMapCheckAt = now;
+        } else {
+          setAction(`Đang Luyện công (Map ${ap.farmZone}:${ap.farmAlt})`);
+        }
+      }
+    } catch (err) {
+      state.lastError = String(err);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  // ==================== MAIN LOOP ====================
+  setInterval(() => {
+    // 1. Xử lý các màn hình trước khi vào game
+    if (handleLoadingScreen()) return;
+    if (handleTabLock()) return;
+    if (handleAccountGate()) return;
+    if (handleCharSelect()) return;
+
+    // 2. Trong game: tự đóng modal/panel khi rảnh > 12s
+    checkIdleAutoClose();
+
+    // 3. Chạy 1 nhịp AutoPilot v622
+    runAutoPilotTick();
+  }, 2000);
+
+  // ==================== BRIDGE API ====================
+  window.__VLM_PC_BRIDGE__ = {
+    updateConfig(nextCfg) {
+      if (!nextCfg) return;
+      state.config = {
+        ...state.config,
+        ...nextCfg,
+        autopilot: {
+          ...state.config.autopilot,
+          ...(nextCfg.autopilot || {})
+        }
+      };
+      applyViewMode(state.config.viewMode || 'normal');
+      if (state.config.autopilot.enabled) {
+        // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
+        state.lastMapCheckAt = 0;
+      }
+    },
+    getStatus() {
+      return readTelemetry();
+    },
+    triggerQuickAction(actionName) {
+      if (actionName === 'sell') safeClick(document.getElementById('bSellTown'));
+      else if (actionName === 'back') safeClick(document.getElementById('bBack'));
+      else if (actionName === 'ride') safeClick(document.getElementById('rideBtn'));
+      else if (actionName === 'ctrl') safeClick(document.getElementById('ctrlBtn'));
+      else if (actionName === 'compact') safeClick(document.getElementById('compactBtn'));
+      else if (actionName === 'closeModal') closeAllOverlays();
+    }
+  };
+})();

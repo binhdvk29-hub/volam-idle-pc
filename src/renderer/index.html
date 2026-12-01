@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Võ Lâm Idle Manager — PC v622</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- THANH ĐIỀU KHIỂN CHÍNH (CỔ PHONG KIM NGỌC) -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-emblem">VL</div>
+      <div class="brand-text">
+        <h1>VÕ LÂM IDLE MANAGER</h1>
+        <span id="appVersionBadge" class="version-badge">PC v1.0.0 • v622</span>
+      </div>
+    </div>
+
+    <div class="toolbar-group">
+      <label class="ctrl-label">
+        <span>Số Tab</span>
+        <select id="tabCountSelect">
+          <option value="1">1 Tab</option>
+          <option value="2">2 Tab</option>
+          <option value="3">3 Tab</option>
+          <option value="4" selected>4 Tab</option>
+          <option value="5">5 Tab</option>
+          <option value="6">6 Tab</option>
+          <option value="7">7 Tab</option>
+          <option value="8">8 Tab</option>
+        </select>
+      </label>
+
+      <div class="seg-group" id="layoutGroup" title="Chế độ chia lưới">
+        <button data-layout="single" class="seg-btn">1 Tab</button>
+        <button data-layout="grid-2x2" class="seg-btn active">2×2</button>
+        <button data-layout="grid-4col" class="seg-btn">4 Cột</button>
+      </div>
+
+      <div class="seg-group" id="fpsGroup" title="Giới hạn khung hình">
+        <button data-fps="30" class="seg-btn active">30 FPS</button>
+        <button data-fps="60" class="seg-btn">60 FPS</button>
+      </div>
+
+      <select id="viewModeSelect" title="Chế độ tối ưu hiển thị">
+        <option value="normal">Hiển thị: Đầy đủ</option>
+        <option value="compact">Hiển thị: Gọn</option>
+        <option value="hide-map">Hiển thị: Ẩn bản đồ</option>
+        <option value="ultra-light">Hiển thị: Siêu nhẹ</option>
+      </select>
+    </div>
+
+    <div class="toolbar-actions">
+      <button id="toggleAllAutoBtn" class="btn-gold">Auto Tất Cả: TẮT</button>
+      <button id="openAccountsBtn" class="btn-jade">Tài Khoản (JSON)</button>
+      <button id="openAutoConfigBtn" class="btn-jade">AutoPilot v622</button>
+      <button id="openUpdateBtn" class="btn-subtle">Cập Nhật</button>
+    </div>
+  </header>
+
+  <!-- THANH CHUYỂN TAB NHANH (CHỈ HIỆN KHI Ở CHẾ ĐỘ 1 TAB) -->
+  <nav id="singleTabBar" class="single-tab-bar hidden"></nav>
+
+  <!-- LƯỚI CÁC Ô WEBVIEW -->
+  <main id="webviewGrid" class="webview-grid grid-2x2"></main>
+
+  <!-- MODAL KÍNH MỜ: QUẢN LÝ TÀI KHOẢN & JSON -->
+  <div id="accountsModal" class="modal-backdrop hidden">
+    <div class="glass-dialog dialog-wide">
+      <div class="dialog-header">
+        <h2>Quản Lý Tài Khoản Đa Tab (persist:tab_0 → 7)</h2>
+        <button class="btn-close" data-close="accountsModal">✕</button>
+      </div>
+      <div class="dialog-toolbar">
+        <button id="importJsonBtn" class="btn-gold">Nạp File JSON</button>
+        <button id="exportJsonBtn" class="btn-jade">Lưu Ra File JSON</button>
+        <span class="hint-text">Mỗi tab dùng phiên cookie &amp; localStorage độc lập, không bị lỗi 409.</span>
+      </div>
+      <div id="accountsTableWrap" class="dialog-body scroll-area"></div>
+      <div class="dialog-footer">
+        <button class="btn-subtle" data-close="accountsModal">Đóng</button>
+        <button id="saveAccountsBtn" class="btn-gold">Lưu &amp; Áp Dụng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL KÍNH MỜ: CẤU HÌNH AUTOPILOT v622 -->
+  <div id="autoModal" class="modal-backdrop hidden">
+    <div class="glass-dialog dialog-medium">
+      <div class="dialog-header">
+        <h2>Cấu Hình AutoPilot v622 (Stealth Mode)</h2>
+        <button class="btn-close" data-close="autoModal">✕</button>
+      </div>
+      <div class="dialog-body scroll-area">
+        <div class="form-row">
+          <label>Chọn Tab cấu hình</label>
+          <select id="apTabSelect"></select>
+        </div>
+
+        <div class="section-title">Chế độ Chạy ẩn &amp; Bảo vệ màn hình</div>
+        <div class="checkbox-grid">
+          <label class="chk"><input type="checkbox" id="apEnabled" /> Bật AutoPilot cho tab này</label>
+          <label class="chk"><input type="checkbox" id="apStealth" /> Stealth Mode (ẩn modal khi auto bấm)</label>
+          <label class="chk"><input type="checkbox" id="apEnsureCombat" /> Luôn giữ chiến đấu Auto (#ctrlBtn)</label>
+          <label class="chk"><input type="checkbox" id="apAutoSell" /> Tự bán đồ không khớp lọc (#bSellTown)</label>
+        </div>
+        <div class="form-row">
+          <label>Tự đóng modal / thu gọn panel sau khi rảnh (giây)</label>
+          <input type="number" id="apIdleSec" min="0" max="120" value="12" />
+        </div>
+
+        <div class="section-title">Thứ tự Hoạt động ngày (Chuẩn v622)</div>
+        <div class="checkbox-grid">
+          <label class="chk"><input type="checkbox" id="apDailyGifts" /> 1. Điểm danh / Mốc cấp / Mở rương Phúc Duyên</label>
+          <label class="chk"><input type="checkbox" id="apQuest" /> 2. Trợ thủ Dã Tẩu / Sát Thủ (đến 200 vòng)</label>
+          <label class="chk"><input type="checkbox" id="apDungeon" /> 3. Phó bản (Dược Vương Cốc / TBK / Hoàng Lăng)</label>
+          <label class="chk"><input type="checkbox" id="apWeeklyBoss" /> 4. Boss tuần (#wbClaim &amp; #wbGo)</label>
+        </div>
+
+        <div class="section-title">Sau khi xong hoạt động ngày</div>
+        <div class="form-row">
+          <label>Chế độ treo chính</label>
+          <select id="apAfterDaily">
+            <option value="farm">Luyện công (chọn 1 trong 39 bản đồ)</option>
+            <option value="tower">Leo Tháp (hỗ trợ né cận chiến / đánh xa)</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <label>Bản đồ Luyện công (39 map v622)</label>
+          <select id="apFarmMap"></select>
+        </div>
+
+        <div class="form-row">
+          <label>Kỹ năng đánh chính 90 / 150 (tự nhận diện MELEE / RANGED)</label>
+          <select id="apMainSkill"></select>
+        </div>
+
+        <div class="form-row">
+          <label>Chế độ né đòn khi Leo Tháp</label>
+          <select id="apTowerKite">
+            <option value="auto">Tự động theo chiêu chính (khuyên dùng)</option>
+            <option value="melee">Cận chiến (MELEE)</option>
+            <option value="ranged">Đánh xa (RANGED)</option>
+            <option value="off">Tắt né đòn</option>
+          </select>
+        </div>
+
+        <div class="note-box">
+          Lưu ý: 10 kỹ năng 120 (Đại Thừa Như Lai Chú, Đảo Hư Thiên, Mê Ảnh Tung, Hấp Tinh Yểm, Bế Nguyệt Phất Trần, Ngự Tuyết Ẩn, Hỗn Thiên Khí Công, Ma Âm Phệ Phách, Xuất Ứ Bất Nhiễm, Lưỡng Nghi Chân Khí) là kỹ năng hỗ trợ nên không chọn làm chiêu đánh chính.
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button id="applyAllTabsAutoBtn" class="btn-jade">Áp Dụng Cho Tất Cả 8 Tab</button>
+        <div class="spacer"></div>
+        <button class="btn-subtle" data-close="autoModal">Đóng</button>
+        <button id="saveSingleAutoBtn" class="btn-gold">Lưu Tab Này</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL KÍNH MỜ: CẬP NHẬT TỪ GITHUB RELEASES -->
+  <div id="updateModal" class="modal-backdrop hidden">
+    <div class="glass-dialog dialog-small">
+      <div class="dialog-header">
+        <h2>Cập Nhật Từ GitHub Releases</h2>
+        <button class="btn-close" data-close="updateModal">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p class="update-repo">Repo: <strong>binhdvk29-hub/volam-idle-pc</strong></p>
+        <div id="updateStatusBox" class="update-status-box">Bấm "Kiểm Tra Ngay" để tìm bản .exe mới nhất.</div>
+      </div>
+      <div class="dialog-footer">
+        <button id="checkUpdateNowBtn" class="btn-gold">Kiểm Tra Ngay</button>
+        <button id="downloadUpdateBtn" class="btn-jade hidden">Tải Cập Nhật</button>
+        <button id="installUpdateBtn" class="btn-gold hidden">Cài Đặt &amp; Khởi Động Lại</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../data/gameData.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,175 @@
+// Dữ liệu chuẩn trích xuất từ webgame https://volam-idle.duckdns.org/ (v622)
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.VLM_GAME_DATA = factory();
+  }
+}(typeof self !== 'undefined' ? self : this, function () {
+  const GAME_URL = 'https://volam-idle.duckdns.org/';
+
+  // Toàn bộ 39 Bản đồ Luyện công (zoneIndex, altIndex)
+  const FARM_MAPS = [
+    { zone: 0, alt: 0, name: 'Dược Vương Cốc', levelRange: 'Cấp 1–10', type: 'Chính' },
+    { zone: 1, alt: 0, name: 'Hoa Sơn', levelRange: 'Cấp 10–20', type: 'Chính' },
+    { zone: 1, alt: 1, name: 'Nhạn Đãng sơn', levelRange: 'Cấp 10–20', type: 'Phụ' },
+    { zone: 2, alt: 0, name: 'Kiếm Các Tây Bắc', levelRange: 'Cấp 20–30', type: 'Chính' },
+    { zone: 2, alt: 1, name: 'Tần Lăng', levelRange: 'Cấp 20–30', type: 'Phụ' },
+    { zone: 2, alt: 2, name: 'Kiếm Các Tây Nam', levelRange: 'Cấp 20–30', type: 'Phụ' },
+    { zone: 2, alt: 3, name: 'Vũ Lăng sơn', levelRange: 'Cấp 20–30', type: 'Phụ' },
+    { zone: 2, alt: 4, name: 'Kiếm Các Trung Nguyên', levelRange: 'Cấp 20–30', type: 'Phụ' },
+    { zone: 2, alt: 5, name: 'La Tiêu sơn', levelRange: 'Cấp 20–30', type: 'Phụ' },
+    { zone: 3, alt: 0, name: 'Thục Cương sơn', levelRange: 'Cấp 30–40', type: 'Chính' },
+    { zone: 3, alt: 1, name: 'Phục Ngưu Sơn Đông', levelRange: 'Cấp 30–40', type: 'Phụ' },
+    { zone: 3, alt: 2, name: 'Vũ Di sơn', levelRange: 'Cấp 30–40', type: 'Phụ' },
+    { zone: 3, alt: 3, name: 'Miêu Lĩnh', levelRange: 'Cấp 30–40', type: 'Phụ' },
+    { zone: 3, alt: 4, name: 'Tuyết Báo động tầng 1', levelRange: 'Cấp 30–40', type: 'Phụ' },
+    { zone: 4, alt: 0, name: 'Thanh Thành sơn', levelRange: 'Cấp 40–50', type: 'Chính' },
+    { zone: 4, alt: 1, name: 'Phục Ngưu Sơn Tây', levelRange: 'Cấp 40–50', type: 'Phụ' },
+    { zone: 4, alt: 2, name: 'Hoàng Hà Nguyên Đầu', levelRange: 'Cấp 40–50', type: 'Phụ' },
+    { zone: 4, alt: 3, name: 'Điểm Thương sơn', levelRange: 'Cấp 40–50', type: 'Phụ' },
+    { zone: 5, alt: 0, name: 'Thiên Tâm động', levelRange: 'Cấp 50–60', type: 'Chính' },
+    { zone: 6, alt: 0, name: 'Hoành Sơn Phái', levelRange: 'Cấp 60–70', type: 'Chính' },
+    { zone: 6, alt: 1, name: 'Thanh Loa đảo', levelRange: 'Cấp 60–70', type: 'Phụ' },
+    { zone: 6, alt: 2, name: 'Vi sơn đảo', levelRange: 'Cấp 60–70', type: 'Phụ' },
+    { zone: 6, alt: 3, name: 'Mạc Bắc Thảo Nguyên', levelRange: 'Cấp 60–70', type: 'Phụ' },
+    { zone: 7, alt: 0, name: 'Lâm Du Quan', levelRange: 'Cấp 70–80', type: 'Chính' },
+    { zone: 7, alt: 1, name: 'Sa mạc địa biểu', levelRange: 'Cấp 70–80', type: 'Phụ' },
+    { zone: 8, alt: 0, name: 'Chân núi Trường Bạch', levelRange: 'Cấp 80–90', type: 'Chính' },
+    { zone: 8, alt: 1, name: 'Lão Hổ động', levelRange: 'Cấp 80–90', type: 'Phụ' },
+    { zone: 9, alt: 0, name: 'Sa Mạc 1', levelRange: 'Cấp 90–100', type: 'Chính' },
+    { zone: 10, alt: 0, name: 'Sa Mạc 2', levelRange: 'Cấp 100–110', type: 'Chính' },
+    { zone: 11, alt: 0, name: 'Tiến Cúc động', levelRange: 'Cấp 110–120', type: 'Chính' },
+    { zone: 12, alt: 0, name: 'Khoả Lang động', levelRange: 'Cấp 120–130', type: 'Chính' },
+    { zone: 13, alt: 0, name: 'Sa Mạc 3', levelRange: 'Cấp 130–140', type: 'Chính' },
+    { zone: 14, alt: 0, name: 'Trường Bạch sơn Nam', levelRange: 'Cấp 140–150', type: 'Chính' },
+    { zone: 15, alt: 0, name: 'Trường Bạch sơn Bắc', levelRange: 'Cấp 150–160', type: 'Chính' },
+    { zone: 16, alt: 0, name: 'Phong Lăng độ', levelRange: 'Cấp 160–170', type: 'Chính' },
+    { zone: 17, alt: 0, name: 'Mạc Cao Quật', levelRange: 'Cấp 170–180', type: 'Chính' },
+    { zone: 18, alt: 0, name: 'Băng Hà động', levelRange: 'Cấp 180–190', type: 'Chính' },
+    { zone: 19, alt: 0, name: 'Dương Trung động', levelRange: 'Cấp 190–200', type: 'Chính' },
+    { zone: 20, alt: 0, name: 'Bến đò Thanh Loan', levelRange: 'Cấp 140–160', type: 'Chính' }
+  ];
+
+  // 10 Skill 120 (Hỗ trợ — không phải chiêu đánh chính)
+  const SKILLS_120 = [
+    { id: 709, sect: 'Thiếu Lâm', name: 'Đại Thừa Như Lai Chú', role: 'SUPPORT' },
+    { id: 708, sect: 'Thiên Vương Bang', name: 'Đảo Hư Thiên', role: 'SUPPORT' },
+    { id: 710, sect: 'Đường Môn', name: 'Mê Ảnh Tung', role: 'SUPPORT' },
+    { id: 711, sect: 'Ngũ Độc', name: 'Hấp Tinh Yểm', role: 'SUPPORT' },
+    { id: 712, sect: 'Nga Mi', name: 'Bế Nguyệt Phất Trần', role: 'SUPPORT' },
+    { id: 713, sect: 'Thuý Yên', name: 'Ngự Tuyết Ẩn', role: 'SUPPORT' },
+    { id: 714, sect: 'Cái Bang', name: 'Hỗn Thiên Khí Công', role: 'SUPPORT' },
+    { id: 715, sect: 'Thiên Nhẫn', name: 'Ma Âm Phệ Phách', role: 'SUPPORT' },
+    { id: 716, sect: 'Võ Đang', name: 'Xuất Ứ Bất Nhiễm', role: 'SUPPORT' },
+    { id: 717, sect: 'Côn Lôn', name: 'Lưỡng Nghi Chân Khí', role: 'SUPPORT' }
+  ];
+
+  // 24 Skill 150 (Tấn công chủ động)
+  const SKILLS_150 = [
+    // Cận chiến (MELEE) - 6 chiêu
+    { id: 1055, sect: 'Thiếu Lâm', name: 'Đại Lực Kim Cang Chưởng', range: 'MELEE' },
+    { id: 1058, sect: 'Thiên Vương Bang', name: 'Hào Hùng Trảm', range: 'MELEE' },
+    { id: 1059, sect: 'Thiên Vương Bang', name: 'Tung Hoành Bát Hoang', range: 'MELEE' },
+    { id: 1060, sect: 'Thiên Vương Bang', name: 'Bá Vương Tạm Kim', range: 'MELEE' },
+    { id: 1062, sect: 'Nga Mi', name: 'Băng Vũ Lạc Tinh', range: 'MELEE' },
+    { id: 1075, sect: 'Thiên Nhẫn', name: 'Giang Hải Nộ Lan', range: 'MELEE' },
+    // Đánh xa (RANGED) - 18 chiêu
+    { id: 1056, sect: 'Thiếu Lâm', name: 'Vi Đà Hiến Xử', range: 'RANGED' },
+    { id: 1057, sect: 'Thiếu Lâm', name: 'Tam Giới Quy Thiền', range: 'RANGED' },
+    { id: 1069, sect: 'Đường Môn', name: 'Vô Ảnh Xuyên', range: 'RANGED' },
+    { id: 1070, sect: 'Đường Môn', name: 'Thiết Liên Tứ Sát', range: 'RANGED' },
+    { id: 1071, sect: 'Đường Môn', name: 'Càn Khôn Nhất Trịch', range: 'RANGED' },
+    { id: 1066, sect: 'Ngũ Độc', name: 'Hình Tiêu Cốt Lập', range: 'RANGED' },
+    { id: 1067, sect: 'Ngũ Độc', name: 'U Hồn Phệ Ảnh', range: 'RANGED' },
+    { id: 1061, sect: 'Nga Mi', name: 'Kiếm Hoa Vãn Tinh', range: 'RANGED' },
+    { id: 1114, sect: 'Nga Mi', name: 'Ngọc Tuyền Tâm Kinh', range: 'RANGED' },
+    { id: 1063, sect: 'Thuý Yên', name: 'Băng Tước Hoạt Kỳ', range: 'RANGED' },
+    { id: 1065, sect: 'Thuý Yên', name: 'Thủy Anh Man Tú', range: 'RANGED' },
+    { id: 1073, sect: 'Cái Bang', name: 'Thời Thặng Lục Long', range: 'RANGED' },
+    { id: 1074, sect: 'Cái Bang', name: 'Bổng Huýnh Lược Địa', range: 'RANGED' },
+    { id: 1076, sect: 'Thiên Nhẫn', name: 'Tật Hỏa Liệu Nguyên', range: 'RANGED' },
+    { id: 1078, sect: 'Võ Đang', name: 'Tạo Hóa Thái Thanh', range: 'RANGED' },
+    { id: 1079, sect: 'Võ Đang', name: 'Kiếm Thùy Tinh Hà', range: 'RANGED' },
+    { id: 1080, sect: 'Côn Lôn', name: 'Cửu Thiên Cương Phong', range: 'RANGED' },
+    { id: 1081, sect: 'Côn Lôn', name: 'Thiên Lôi Chấn Nhạc', range: 'RANGED' }
+  ];
+
+  // 23 Skill 90 (Tấn công chủ động)
+  const SKILLS_90 = [
+    // Cận chiến (MELEE) - 7 chiêu
+    { sect: 'Thiếu Lâm', name: 'Đạt Ma Độ Giang', range: 'MELEE' },
+    { sect: 'Thiếu Lâm', name: 'Hoành Tảo Thiên Quân', range: 'MELEE' },
+    { sect: 'Thiên Nhẫn', name: 'Vân Long Kích', range: 'MELEE' },
+    { sect: 'Võ Đang', name: 'Nhân Kiếm Hợp Nhất', range: 'MELEE' },
+    { sect: 'Thiên Vương Bang', name: 'Truy Tinh Trục Nguyệt', range: 'MELEE' },
+    { sect: 'Thiên Vương Bang', name: 'Truy Phong Quyết', range: 'MELEE' },
+    { sect: 'Thiên Vương Bang', name: 'Phá Thiên Trảm', range: 'MELEE' },
+    // Đánh xa (RANGED) - 16 chiêu
+    { sect: 'Thiếu Lâm', name: 'Vô Tướng Trảm', range: 'RANGED' },
+    { sect: 'Thiên Nhẫn', name: 'Thiên Ngoại Lưu Tinh', range: 'RANGED' },
+    { sect: 'Côn Lôn', name: 'Ngạo Tuyết Tiêu Phong', range: 'RANGED' },
+    { sect: 'Côn Lôn', name: 'Lôi Động Cửu Thiên', range: 'RANGED' },
+    { sect: 'Nga Mi', name: 'Tam Nga Tề Tuyết', range: 'RANGED' },
+    { sect: 'Nga Mi', name: 'Phong Sương Toái Ảnh', range: 'RANGED' },
+    { sect: 'Đường Môn', name: 'Bạo Vũ Lê Hoa', range: 'RANGED' },
+    { sect: 'Đường Môn', name: 'Nhiếp Hồn Nguyệt Ảnh', range: 'RANGED' },
+    { sect: 'Đường Môn', name: 'Cửu Cung Phi Tinh', range: 'RANGED' },
+    { sect: 'Cái Bang', name: 'Phi Long Tại Thiên', range: 'RANGED' },
+    { sect: 'Cái Bang', name: 'Thiên Hạ Vô Cẩu', range: 'RANGED' },
+    { sect: 'Võ Đang', name: 'Thiên Địa Vô Cực', range: 'RANGED' },
+    { sect: 'Thuý Yên', name: 'Băng Tung Vô Ảnh', range: 'RANGED' },
+    { sect: 'Thuý Yên', name: 'Băng Tâm Tiên Tử', range: 'RANGED' },
+    { sect: 'Ngũ Độc', name: 'Âm Phong Thực Cốt', range: 'RANGED' },
+    { sect: 'Ngũ Độc', name: 'Huyền Âm Trảm', range: 'RANGED' }
+  ];
+
+  const ALL_ATTACK_SKILLS = [
+    ...SKILLS_150.map(s => ({ ...s, tier: '150' })),
+    ...SKILLS_90.map(s => ({ ...s, tier: '90' }))
+  ];
+
+  function createDefaultAutopilotConfig() {
+    return {
+      enabled: false,
+      stealthMode: true,
+      autoCloseIdleSec: 12,
+      doDailyGifts: true,     // Điểm danh + Mốc cấp + Mở rương Phúc Duyên
+      doQuestHelper: true,    // Dã Tẩu / Sát Thủ
+      doDungeon: true,        // Phó bản (dg)
+      doWeeklyBoss: true,     // Boss tuần (wb)
+      afterDailyMode: 'farm', // 'farm' | 'tower'
+      farmZone: 0,
+      farmAlt: 0,
+      mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
+      towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'off'
+      autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
+      autoRide: false,        // Tự lên/xuống ngựa khi cần
+      ensureAutoCombat: true  // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
+    };
+  }
+
+  function createDefaultTab(index) {
+    return {
+      id: `tab_${index}`,
+      index,
+      label: `Tài khoản ${index + 1}`,
+      username: '',
+      password: '',
+      characterSlot: 0, // 0, 1, 2 (tương ứng Ô nhân vật 1, 2, 3)
+      autoLogin: false,
+      autopilot: createDefaultAutopilotConfig()
+    };
+  }
+
+  return {
+    GAME_URL,
+    FARM_MAPS,
+    SKILLS_120,
+    SKILLS_150,
+    SKILLS_90,
+    ALL_ATTACK_SKILLS,
+    createDefaultAutopilotConfig,
+    createDefaultTab
+  };
+}));

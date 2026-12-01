@@ -1,0 +1,21 @@
+{
+  "format": "volam-idle-pc-accounts-v1",
+  "accounts": [
+    {
+      "index": 0,
+      "label": "Acc Chính - Thiếu Lâm",
+      "username": "taikhoan1",
+      "password": "matkhau_cua_ban",
+      "characterSlot": 0,
+      "autoLogin": true
+    },
+    {
+      "index": 1,
+      "label": "Acc Phụ - Nga Mi",
+      "username": "taikhoan2",
+      "password": "matkhau_cua_ban",
+      "characterSlot": 1,
+      "autoLogin": true
+    }
+  ]
+}

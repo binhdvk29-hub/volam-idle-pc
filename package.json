@@ -1,0 +1,65 @@
+{
+  "name": "volam-idle-pc",
+  "version": "1.0.0",
+  "description": "Võ Lâm Idle Manager (PC Windows) - Quản lý đa tài khoản & AutoPilot v622 cho volam-idle.duckdns.org",
+  "main": "src/main/main.js",
+  "author": "binhdvk29-hub",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "dist:publish": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^32.2.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.binhdvk29.volamidle.pc",
+    "productName": "VoLam Idle Manager",
+    "copyright": "Copyright © 2026 binhdvk29-hub",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "VoLamIdleManager-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "VoLam Idle Manager"
+    },
+    "portable": {
+      "artifactName": "VoLamIdleManager-Portable-${version}-x64.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "binhdvk29-hub",
+        "repo": "volam-idle-pc"
+      }
+    ]
+  }
+}

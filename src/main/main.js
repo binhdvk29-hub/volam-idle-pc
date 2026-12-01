@@ -1,0 +1,263 @@
+const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { autoUpdater } = require('electron-updater');
+const { createDefaultTab } = require('../data/gameData');
+
+const CONFIG_FILENAME = 'vlm-pc-config.json';
+const CHROME_WIN_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
+
+let mainWindow = null;
+
+function getConfigPath() {
+  return path.join(app.getPath('userData'), CONFIG_FILENAME);
+}
+
+function createDefaultConfig() {
+  return {
+    tabCount: 4,
+    layout: 'grid-2x2', // 'single' | 'grid-2x2' | 'grid-4col'
+    fpsLimit: 30,       // 30 | 60
+    viewMode: 'normal', // 'normal' | 'compact' | 'hide-map' | 'ultra-light'
+    tabs: Array.from({ length: 8 }, (_, i) => createDefaultTab(i))
+  };
+}
+
+function loadConfig() {
+  const cfgPath = getConfigPath();
+  const fallback = createDefaultConfig();
+  try {
+    if (!fs.existsSync(cfgPath)) return fallback;
+    const raw = fs.readFileSync(cfgPath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    const merged = { ...fallback, ...parsed };
+    const tabs = Array.from({ length: 8 }, (_, i) => {
+      const def = createDefaultTab(i);
+      const saved = Array.isArray(parsed.tabs) ? parsed.tabs[i] : null;
+      if (!saved) return def;
+      return {
+        ...def,
+        ...saved,
+        index: i,
+        id: `tab_${i}`,
+        characterSlot: [0, 1, 2].includes(Number(saved.characterSlot)) ? Number(saved.characterSlot) : 0,
+        autopilot: {
+          ...def.autopilot,
+          ...(saved.autopilot || {})
+        }
+      };
+    });
+    merged.tabs = tabs;
+    merged.tabCount = Math.min(8, Math.max(1, Number(merged.tabCount) || 4));
+    merged.fpsLimit = Number(merged.fpsLimit) === 60 ? 60 : 30;
+    return merged;
+  } catch (err) {
+    console.error('[Config] Lỗi đọc cấu hình, dùng mặc định:', err);
+    return fallback;
+  }
+}
+
+function saveConfig(cfg) {
+  const cfgPath = getConfigPath();
+  try {
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf-8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+function configurePartitions() {
+  for (let i = 0; i < 8; i++) {
+    const part = session.fromPartition(`persist:tab_${i}`);
+    part.setUserAgent(CHROME_WIN_UA);
+  }
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    backgroundColor: '#0E1412',
+    title: 'Võ Lâm Idle Manager (PC v622)',
+    icon: path.join(__dirname, '../../assets/icon.ico'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+      backgroundThrottling: false
+    }
+  });
+
+  mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function sendUpdaterEvent(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', payload);
+  }
+}
+
+function setupAutoUpdater() {
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('checking-for-update', () => {
+    sendUpdaterEvent({ state: 'checking', message: 'Đang kiểm tra phiên bản mới từ GitHub Releases...' });
+  });
+  autoUpdater.on('update-available', (info) => {
+    sendUpdaterEvent({
+      state: 'available',
+      version: info.version,
+      message: `Có phiên bản mới v${info.version}. Bấm "Tải cập nhật" để nâng cấp.`
+    });
+  });
+  autoUpdater.on('update-not-available', (info) => {
+    sendUpdaterEvent({
+      state: 'not-available',
+      version: info?.version || app.getVersion(),
+      message: `Bạn đang dùng bản mới nhất (v${app.getVersion()}).`
+    });
+  });
+  autoUpdater.on('download-progress', (p) => {
+    sendUpdaterEvent({
+      state: 'downloading',
+      percent: Math.round(p.percent || 0),
+      message: `Đang tải bản cập nhật: ${Math.round(p.percent || 0)}%`
+    });
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdaterEvent({
+      state: 'downloaded',
+      version: info.version,
+      message: `Đã tải xong v${info.version}. Bấm "Cài đặt & Khởi động lại" để áp dụng.`
+    });
+  });
+  autoUpdater.on('error', (err) => {
+    sendUpdaterEvent({
+      state: 'error',
+      message: `Không kiểm tra được cập nhật: ${err?.message || String(err)}`
+    });
+  });
+}
+
+function registerIpc() {
+  ipcMain.handle('app:getVersion', () => app.getVersion());
+  ipcMain.handle('config:load', () => loadConfig());
+  ipcMain.handle('config:save', (_e, cfg) => saveConfig(cfg));
+
+  ipcMain.handle('inject:getBundle', () => {
+    const gameDataSrc = fs.readFileSync(path.join(__dirname, '../data/gameData.js'), 'utf-8');
+    const autopilotSrc = fs.readFileSync(path.join(__dirname, '../inject/autopilot-v622.js'), 'utf-8');
+    return `${gameDataSrc}\n;\n${autopilotSrc}`;
+  });
+
+  ipcMain.handle('session:clearTab', async (_e, tabIndex) => {
+    const idx = Number(tabIndex);
+    if (Number.isNaN(idx) || idx < 0 || idx > 7) return { ok: false, error: 'Tab không hợp lệ' };
+    try {
+      const part = session.fromPartition(`persist:tab_${idx}`);
+      await part.clearStorageData();
+      await part.clearCache();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('accounts:exportJson', async (_e, accountsPayload) => {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Lưu danh sách tài khoản (JSON)',
+      defaultPath: 'volam-idle-accounts.json',
+      filters: [{ name: 'JSON Files', extensions: ['json'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    try {
+      fs.writeFileSync(res.filePath, JSON.stringify(accountsPayload, null, 2), 'utf-8');
+      return { ok: true, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('accounts:importJson', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Nạp danh sách tài khoản (JSON)',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON Files', extensions: ['json'] }]
+    });
+    if (res.canceled || !res.filePaths || !res.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const raw = fs.readFileSync(res.filePaths[0], 'utf-8');
+      const parsed = JSON.parse(raw);
+      return { ok: true, data: parsed, filePath: res.filePaths[0] };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('updater:check', async () => {
+    if (!app.isPackaged) {
+      sendUpdaterEvent({
+        state: 'not-available',
+        message: `Chế độ dev (v${app.getVersion()}). Tự cập nhật hoạt động trên bản đóng gói .exe.`
+      });
+      return { ok: true, dev: true };
+    }
+    try {
+      await autoUpdater.checkForUpdates();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('updater:download', async () => {
+    try {
+      await autoUpdater.downloadUpdate();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
+  ipcMain.handle('updater:install', () => {
+    autoUpdater.quitAndInstall();
+    return { ok: true };
+  });
+}
+
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+
+app.whenReady().then(() => {
+  configurePartitions();
+  registerIpc();
+  setupAutoUpdater();
+  createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
