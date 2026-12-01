@@ -35,7 +35,10 @@
         ensureAutoCombat: true,
         targetPriority: 'near',
         antiLagCorner: true,
-        antiLagDelaySec: 12
+        antiLagDelaySec: 12,
+        autoUseTtsp: false,
+        autoUseTt: false,
+        autoUseQht: false
       }
     },
     // Trạng thái nội bộ
@@ -46,6 +49,7 @@
     antiLagLastXp: '',
     antiLagLastStage: '',
     antiLagPatternIdx: 0,
+    lastBuffUseAt: { ttsp: 0, tt: 0, qht: 0 },
     lastHumanAt: Date.now(),
     loadingLastCount: '',
     loadingStuckSince: 0,
@@ -393,6 +397,34 @@
     return Boolean(app && loadingHidden && gateHidden && cselHidden && heroName && heroName.textContent.trim().length > 0);
   }
 
+  function readBuffState(save) {
+    try {
+      if (window.__VLM_GAME_BUFFS__ && typeof window.__VLM_GAME_BUFFS__.getState === 'function') {
+        const live = window.__VLM_GAME_BUFFS__.getState();
+        if (live) return live;
+      }
+    } catch (_) {}
+    if (!save) return null;
+    const now = Date.now();
+    const buf = save.buf || {};
+    const remSec = (k) => {
+      const e = buf[k];
+      return e && e.until > now ? Math.max(0, Math.round((e.until - now) / 1000)) : 0;
+    };
+    const countInv = (k) =>
+      Array.isArray(save.inv)
+        ? save.inv.reduce((acc, it) => acc + (it && it.ktc && it.ktc.k === k ? Number(it.ktc.c) || 0 : 0), 0)
+        : 0;
+    return {
+      ttRem: remSec('tt'),
+      tt2Rem: remSec('tt2'),
+      luckRem: remSec('luck'),
+      ttCount: countInv('tt'),
+      ttspCount: countInv('ttsp'),
+      qhtCount: countInv('qht')
+    };
+  }
+
   function readTelemetry() {
     const inGame = isInGame();
     const saveWrap = readSaveState();
@@ -428,6 +460,7 @@
       wbRank: s?.rw?.wbRank ?? null,
       wbClaimed: s?.rw?.wbClaimed ?? null,
       invCount: Array.isArray(s?.inv) ? s.inv.length : null,
+      buffs: readBuffState(s),
       slot: saveWrap?.slot ?? state.config.characterSlot,
       autopilotEnabled: Boolean(state.config.autopilot.enabled),
       loginBlockedReason: state.loginBlockedReason,
@@ -946,6 +979,38 @@
     }
   }
 
+  // ==================== TỰ DÙNG TIÊN THẢO LỘ / ĐẶC BIỆT / QUẾ HOA TỬU ====================
+  function checkAutoUseBuffs() {
+    const ap = state.config.autopilot;
+    if (!ap.autoUseTtsp && !ap.autoUseTt && !ap.autoUseQht) return;
+    if (!isInGame()) return;
+    const bridge = window.__VLM_GAME_BUFFS__;
+    if (!bridge || typeof bridge.getState !== 'function' || typeof bridge.useBuffBottle !== 'function') return;
+
+    const st = bridge.getState();
+    if (!st) return;
+
+    const now = Date.now();
+    const specs = [
+      { enabled: ap.autoUseTtsp, itemKey: 'ttsp', rem: st.tt2Rem, count: st.ttspCount, label: 'Tiên Thảo Lộ Đặc Biệt' },
+      { enabled: ap.autoUseTt, itemKey: 'tt', rem: st.ttRem, count: st.ttCount, label: 'Tiên Thảo Lộ' },
+      { enabled: ap.autoUseQht, itemKey: 'qht', rem: st.luckRem, count: st.qhtCount, label: 'Quế Hoa Tửu' }
+    ];
+
+    for (const s of specs) {
+      if (!s.enabled) continue;
+      if (s.rem > 0 || s.count <= 0) continue;
+      if (now - (state.lastBuffUseAt[s.itemKey] || 0) < 6000) continue;
+
+      state.lastBuffUseAt[s.itemKey] = now;
+      const res = bridge.useBuffBottle(s.itemKey);
+      if (res && res.ok) {
+        setAction(`Tự dùng 1 ${s.label}`);
+      }
+      return;
+    }
+  }
+
   // ==================== MAIN LOOP ====================
   setInterval(() => {
     // 1. Xử lý các màn hình trước khi vào game
@@ -960,7 +1025,10 @@
     // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
     checkAntiLagCorner();
 
-    // 4. Chạy 1 nhịp AutoPilot v622
+    // 4. Tự động kiểm tra thời gian & uống Tiên Thảo Lộ / ĐB / Quế Hoa Tửu nếu hết
+    checkAutoUseBuffs();
+
+    // 5. Chạy 1 nhịp AutoPilot v622
     runAutoPilotTick();
   }, 2000);
 

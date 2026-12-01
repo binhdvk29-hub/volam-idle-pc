@@ -1,20 +1,23 @@
-/* Bảng màu Cổ Phong Kim Ngọc (JX1 Royal Gold & Dark Jade) + Thẻ Kính Mờ Xuyên Thấu */
+/* Bảng màu Cổ Phong Kim Ngọc + Glassy Dashboard V24 (Lightweight / Low CPU-GPU) */
 :root {
-  --bg-main: #0E1412;
-  --bg-panel: rgba(16, 23, 20, 0.80);
-  --bg-surface: rgba(20, 30, 26, 0.88);
-  --backdrop-overlay: rgba(0, 0, 0, 0.26);
-  --gold-bright: #F2D18C;
-  --gold-border: #D4AF5E;
+  --bg-main: #0D1214;
+  --bg-panel: rgba(20, 26, 29, 0.78);
+  --bg-surface: rgba(26, 34, 38, 0.84);
+  --glass-edge: rgba(255, 255, 255, 0.12);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
+  --backdrop-overlay: rgba(8, 11, 13, 0.42);
+  --gold-bright: #F4D598;
+  --gold-border: #D9AD63;
   --gold-muted: #B8944C;
-  --btn-active-bg: #332815;
-  --btn-active-accent: #B08434;
-  --btn-active-text: #FDF1CF;
+  --coral-accent: #F39C7B;
+  --btn-active-bg: #362718;
+  --btn-active-accent: #C28C48;
+  --btn-active-text: #FDF3DA;
   --jade-online: #34D399;
   --warn-amber: #FBBF24;
   --danger-red: #F87171;
-  --text-main: #E7EFEA;
-  --text-dim: #9CB0A6;
+  --text-main: #EEF3F1;
+  --text-dim: #9CB0A8;
 }
 
 * {
@@ -27,10 +30,15 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-main);
+  background:
+    radial-gradient(900px 420px at 8% -8%, rgba(243, 156, 123, 0.16), transparent 62%),
+    radial-gradient(760px 460px at 94% 4%, rgba(52, 211, 153, 0.11), transparent 60%),
+    radial-gradient(640px 380px at 50% 108%, rgba(217, 173, 99, 0.12), transparent 62%),
+    #0C1013;
   color: var(--text-main);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 body {
@@ -48,9 +56,10 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px;
-  background: linear-gradient(180deg, rgba(22, 32, 28, 0.96), rgba(14, 20, 18, 0.98));
-  border-bottom: 1px solid rgba(212, 175, 94, 0.42);
+  padding: 7px 14px;
+  background: linear-gradient(180deg, rgba(28, 34, 37, 0.90), rgba(16, 21, 24, 0.94));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.25);
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -58,15 +67,16 @@ body {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .brand-emblem {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #25362F, #101714);
-  border: 1.5px solid var(--gold-border);
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(243, 156, 123, 0.30), rgba(217, 173, 99, 0.14));
+  border: 1px solid rgba(244, 213, 152, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
   color: var(--gold-bright);
   font-weight: 800;
   font-family: Georgia, serif;
@@ -153,44 +163,50 @@ button {
 }
 
 .btn-gold, .btn-jade, .btn-subtle, .btn-mini {
-  border-radius: 6px;
-  padding: 5px 10px;
+  border-radius: 9px;
+  padding: 5px 11px;
   font-size: 12px;
   font-weight: 600;
   border: 1px solid transparent;
-  transition: all 0.15s ease;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.btn-gold:hover, .btn-jade:hover, .btn-subtle:hover {
+  transform: translateY(-1px);
 }
 
 .btn-gold {
-  background: linear-gradient(180deg, #B08434, #6F521E);
-  border-color: var(--gold-border);
-  color: var(--btn-active-text);
+  background: linear-gradient(135deg, rgba(243, 156, 123, 0.85), rgba(176, 132, 52, 0.92));
+  border-color: rgba(244, 213, 152, 0.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  color: #1B130B;
 }
 
 .btn-gold:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.06);
 }
 
 .btn-gold.active {
-  background: linear-gradient(180deg, #2B8A68, #195540);
+  background: linear-gradient(135deg, #2FA97F, #18644B);
   border-color: var(--jade-online);
   color: #ECFDF5;
 }
 
 .btn-jade {
-  background: rgba(24, 38, 33, 0.92);
-  border-color: rgba(212, 175, 94, 0.55);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
   color: var(--gold-bright);
 }
 
 .btn-jade:hover {
-  background: rgba(51, 40, 21, 0.95);
-  border-color: var(--gold-bright);
+  background: rgba(243, 156, 123, 0.14);
+  border-color: rgba(244, 213, 152, 0.55);
 }
 
 .btn-subtle {
-  background: rgba(20, 29, 25, 0.8);
-  border-color: rgba(156, 176, 166, 0.3);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
   color: var(--text-main);
 }
 
@@ -307,10 +323,10 @@ button {
   flex: 1;
   position: relative;
   display: grid;
-  gap: 6px;
-  padding: 6px;
+  gap: 8px;
+  padding: 8px;
   min-height: 0;
-  background: var(--bg-main);
+  background: transparent;
 }
 
 .webview-grid.grid-2x2 {
@@ -325,7 +341,7 @@ button {
 
 .webview-grid.single {
   display: block;
-  padding: 6px;
+  padding: 8px;
 }
 
 .tab-card {
@@ -334,15 +350,16 @@ button {
   min-width: 0;
   min-height: 0;
   background: var(--bg-panel);
-  border: 1px solid rgba(212, 175, 94, 0.45);
-  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.36);
+  contain: layout style;
 }
 
 .webview-grid.single .tab-card {
   position: absolute;
-  inset: 6px;
+  inset: 8px;
   opacity: 0;
   pointer-events: none;
   z-index: 0;
@@ -359,9 +376,9 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 8px;
-  background: rgba(16, 23, 20, 0.92);
-  border-bottom: 1px solid rgba(184, 148, 76, 0.35);
+  padding: 5px 10px;
+  background: linear-gradient(180deg, rgba(32, 39, 43, 0.90), rgba(20, 26, 29, 0.92));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   flex-shrink: 0;
 }
 
@@ -474,6 +491,7 @@ button {
   position: relative;
   min-height: 0;
   background: #080C0A;
+  contain: layout style;
 }
 
 .webview-wrap webview {
@@ -495,20 +513,24 @@ button {
   align-items: center;
   justify-content: center;
   padding: 12px;
-  background: radial-gradient(circle at top, rgba(20, 34, 29, 0.96), #090E0C 75%);
+  background:
+    radial-gradient(420px 260px at 18% 12%, rgba(243, 156, 123, 0.22), transparent 64%),
+    radial-gradient(380px 240px at 88% 82%, rgba(52, 211, 153, 0.14), transparent 64%),
+    linear-gradient(155deg, #13191D 0%, #0C1013 100%);
   overflow-y: auto;
 }
 
 .ultra-card {
   width: 100%;
-  max-width: 360px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: rgba(14, 22, 19, 0.95);
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  max-width: 420px;
+  padding: 13px 14px;
+  border-radius: 16px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.42);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
 }
 
 .ultra-head {
@@ -522,58 +544,150 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  font-size: 10.5px;
   font-weight: 700;
   color: #7DD3FC;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
 }
 
 .ultra-auto-tag {
   font-size: 10.5px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(156, 176, 166, 0.14);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-dim);
-  border: 1px solid rgba(156, 176, 166, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .ultra-auto-tag.on {
-  background: rgba(52, 211, 153, 0.14);
+  background: rgba(52, 211, 153, 0.18);
   color: var(--jade-online);
-  border-color: rgba(52, 211, 153, 0.5);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.ultra-top-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 9px;
+  align-items: stretch;
+}
+
+.ultra-hero-panel {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(243, 156, 123, 0.24), rgba(217, 173, 99, 0.10));
+  border: 1px solid rgba(244, 213, 152, 0.28);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
 }
 
 .ultra-hero {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 700;
-  color: var(--gold-bright);
+  color: #FFF4DC;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ultra-sub {
-  font-size: 11.5px;
+  font-size: 11px;
+  color: #E3D6C7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ultra-hpbar-wrap {
+  margin-top: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ultra-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.ultra-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #F39C7B, #34D399);
+  transition: width 0.35s ease;
+}
+
+.ultra-ring-card {
+  padding: 7px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.ultra-ring-svg {
+  width: 48px;
+  height: 48px;
+  transform: rotate(-90deg);
+}
+
+.ultra-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 5;
+}
+
+.ultra-ring-fg {
+  fill: none;
+  stroke: var(--coral-accent);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease;
+}
+
+.ultra-ring-label {
+  font-size: 10px;
   color: var(--text-dim);
+  text-align: center;
+  line-height: 1.15;
+}
+
+.ultra-ring-label strong {
+  color: #FFF4DC;
+  display: block;
+  font-size: 11px;
 }
 
 .ultra-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px 10px;
-  padding: 8px;
-  border-radius: 7px;
-  background: rgba(9, 14, 12, 0.85);
-  border: 1px solid rgba(212, 175, 94, 0.22);
+  gap: 7px;
   font-size: 11.5px;
 }
 
 .ultra-stat {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
 }
 
 .ultra-stat span {
@@ -589,13 +703,54 @@ button {
   text-overflow: ellipsis;
 }
 
+.ultra-buffs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.buff-pill {
+  padding: 5px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 10.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.buff-pill.active {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.buff-pill span {
+  color: var(--text-dim);
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.buff-pill strong {
+  color: var(--gold-bright);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.buff-pill.active strong {
+  color: #A7F3D0;
+}
+
 .ultra-action-line {
   font-size: 11.5px;
   color: var(--jade-online);
-  background: rgba(16, 28, 24, 0.85);
-  border: 1px solid rgba(52, 211, 153, 0.25);
-  border-radius: 6px;
-  padding: 5px 8px;
+  background: rgba(16, 28, 24, 0.72);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  border-radius: 9px;
+  padding: 6px 9px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -608,8 +763,9 @@ button {
 
 .ultra-exit-btn {
   align-self: flex-end;
-  padding: 4px 10px;
+  padding: 5px 12px;
   font-size: 11.5px;
+  border-radius: 9px;
 }
 
 /* ==================== GLASSMORPHISM DIALOGS (XUYÊN THẤU) ==================== */
@@ -625,12 +781,12 @@ button {
 }
 
 .glass-dialog {
-  background: var(--bg-panel);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1.5px solid var(--gold-border);
-  border-radius: 12px;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  background: linear-gradient(155deg, rgba(28, 34, 38, 0.88), rgba(16, 20, 23, 0.92));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 22px 54px rgba(0, 0, 0, 0.58);
   display: flex;
   flex-direction: column;
   max-height: 88vh;

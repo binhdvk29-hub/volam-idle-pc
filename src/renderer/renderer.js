@@ -39,6 +39,9 @@
   const apIdleSec = document.getElementById('apIdleSec');
   const apZoomRange = document.getElementById('apZoomRange');
   const apZoomPercent = document.getElementById('apZoomPercent');
+  const apAutoTtsp = document.getElementById('apAutoTtsp');
+  const apAutoTt = document.getElementById('apAutoTt');
+  const apAutoQht = document.getElementById('apAutoQht');
   const apDailyGifts = document.getElementById('apDailyGifts');
   const apQuest = document.getElementById('apQuest');
   const apDungeon = document.getElementById('apDungeon');
@@ -436,6 +439,30 @@
     }, 2200);
   }
 
+  function formatBuffShort(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    if (s <= 0) return 'Hết';
+    if (s >= 3600) {
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return `${h}h${String(m).padStart(2, '0')}m`;
+    }
+    if (s >= 60) {
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${m}m${String(rem).padStart(2, '0')}s`;
+    }
+    return `${s}s`;
+  }
+
+  function parseHpRatio(hpStr) {
+    const m = String(hpStr || '').match(/(\d+)\s*\/\s*(\d+)/);
+    if (!m) return 100;
+    const cur = Number(m[1]);
+    const max = Math.max(1, Number(m[2]));
+    return Math.min(100, Math.max(0, Math.round((cur / max) * 100)));
+  }
+
   function renderTabTelemetry(index, tel) {
     const dot = document.getElementById(`dot_${index}`);
     const title = document.getElementById(`title_${index}`);
@@ -453,6 +480,12 @@
       if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/200`);
       if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
       if (tel.phucDuyen !== null) parts.push(`PD ${tel.phucDuyen}`);
+      const b = tel.buffs;
+      if (b) {
+        if (b.tt2Rem > 0) parts.push(`TTLĐB ${formatBuffShort(b.tt2Rem)}`);
+        if (b.ttRem > 0) parts.push(`TTL ${formatBuffShort(b.ttRem)}`);
+        if (b.luckRem > 0) parts.push(`QHT ${formatBuffShort(b.luckRem)}`);
+      }
       if (tel.lastActionText) parts.push(tel.lastActionText);
       stats.textContent = parts.join(' • ');
     } else {
@@ -480,33 +513,74 @@
       : (tel?.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : (tel?.phase || 'Đang kết nối...'));
 
     const hpMp = tel?.hp || tel?.mp ? `${tel.hp || '?'} / ${tel.mp || '?'}` : '—';
-    const dtVal = tel?.dtToday !== null && tel?.dtToday !== undefined ? `${tel.dtToday}/200` : '—';
+    const hpPct = tel?.inGame ? parseHpRatio(tel?.hp) : 100;
+    const dtNum = tel?.dtToday !== null && tel?.dtToday !== undefined ? Number(tel.dtToday) || 0 : 0;
+    const dtVal = tel?.dtToday !== null && tel?.dtToday !== undefined ? `${dtNum}/200` : '—';
+    const dtPct = Math.min(100, Math.max(0, Math.round((dtNum / 200) * 100)));
+    const ringCirc = 119.38;
+    const ringOffset = (ringCirc * (1 - dtPct / 100)).toFixed(2);
+
     const knbVal = tel?.knb !== '' && tel?.knb !== null && tel?.knb !== undefined ? String(tel.knb) : '—';
     const goldVal = tel?.gold || '—';
     const pdVal = tel?.phucDuyen !== null && tel?.phucDuyen !== undefined ? String(tel.phucDuyen) : '—';
     const invVal = tel?.invCount !== null && tel?.invCount !== undefined ? `${tel.invCount} món` : '—';
+    const b = tel?.buffs || {};
+    const buffHtml = [
+      { label: '🌺 TTL ĐB', rem: b.tt2Rem || 0, count: b.ttspCount || 0 },
+      { label: '🌿 Tiên Thảo Lộ', rem: b.ttRem || 0, count: b.ttCount || 0 },
+      { label: '🍶 Quế Hoa Tửu', rem: b.luckRem || 0, count: b.qhtCount || 0 }
+    ]
+      .map(
+        (item) => `
+          <div class="buff-pill ${item.rem > 0 ? 'active' : ''}">
+            <span>${item.label} (×${item.count})</span>
+            <strong>${escapeHtml(formatBuffShort(item.rem))}</strong>
+          </div>
+        `
+      )
+      .join('');
+
     const actionMsg = tel?.loginBlockedReason
       ? `Lỗi: ${tel.loginBlockedReason}`
       : (tel?.lastActionText || 'Đang chạy ngầm ở chế độ Siêu nhẹ');
 
-    overlay.innerHTML = `
+    const html = `
       <div class="ultra-card">
         <div class="ultra-head">
           <span class="ultra-badge">⚡ SIÊU NHẸ • TAB ${index + 1}</span>
           <span class="ultra-auto-tag ${autoOn ? 'on' : ''}">${autoOn ? 'AUTO: BẬT' : 'AUTO: TẮT'}</span>
         </div>
-        <div class="ultra-hero">${escapeHtml(heroLine)}</div>
-        <div class="ultra-sub">${escapeHtml(subLine)}</div>
+        <div class="ultra-top-split">
+          <div class="ultra-hero-panel">
+            <div class="ultra-hero">${escapeHtml(heroLine)}</div>
+            <div class="ultra-sub">${escapeHtml(subLine)}</div>
+            <div class="ultra-hpbar-wrap">
+              <div class="ultra-bar-track"><div class="ultra-bar-fill" style="width:${hpPct}%"></div></div>
+            </div>
+          </div>
+          <div class="ultra-ring-card" title="Tiến độ Dã Tẩu hôm nay">
+            <svg class="ultra-ring-svg" viewBox="0 0 46 46">
+              <circle class="ultra-ring-bg" cx="23" cy="23" r="19"></circle>
+              <circle class="ultra-ring-fg" cx="23" cy="23" r="19" stroke-dasharray="${ringCirc}" stroke-dashoffset="${ringOffset}"></circle>
+            </svg>
+            <div class="ultra-ring-label"><strong>${dtPct}%</strong>Dã Tẩu ${escapeHtml(dtVal)}</div>
+          </div>
+        </div>
         <div class="ultra-grid">
           <div class="ultra-stat"><span>Sinh / Nội lực</span><strong>${escapeHtml(hpMp)}</strong></div>
-          <div class="ultra-stat"><span>Dã Tẩu hôm nay</span><strong>${escapeHtml(dtVal)}</strong></div>
           <div class="ultra-stat"><span>KNB / Phúc Duyên</span><strong>${escapeHtml(knbVal)} / ${escapeHtml(pdVal)}</strong></div>
           <div class="ultra-stat"><span>Bạc / Hành trang</span><strong>${escapeHtml(goldVal)} • ${escapeHtml(invVal)}</strong></div>
+          <div class="ultra-stat"><span>Lực chiến</span><strong>${escapeHtml(tel?.power || '—')}</strong></div>
         </div>
+        <div class="ultra-buffs">${buffHtml}</div>
         <div class="ultra-action-line ${tel?.loginBlockedReason ? 'error' : ''}">${escapeHtml(actionMsg)}</div>
         <button type="button" class="btn-jade ultra-exit-btn" data-exit-ultra="1">Tắt Siêu nhẹ (Xem Game)</button>
       </div>
     `;
+    if (overlay.__lastHtml !== html) {
+      overlay.__lastHtml = html;
+      overlay.innerHTML = html;
+    }
   }
 
   // ==================== ACCOUNTS MODAL (JSON + SLOT 1-3) ====================
@@ -599,6 +673,9 @@
     apAntiLagDelaySec.value = String(ap.antiLagDelaySec ?? 12);
     apIdleSec.value = String(ap.autoCloseIdleSec ?? 12);
     setZoomModalControls(tab.zoomPercent);
+    apAutoTtsp.checked = Boolean(ap.autoUseTtsp);
+    apAutoTt.checked = Boolean(ap.autoUseTt);
+    apAutoQht.checked = Boolean(ap.autoUseQht);
     apDailyGifts.checked = ap.doDailyGifts !== false;
     apQuest.checked = ap.doQuestHelper !== false;
     apDungeon.checked = ap.doDungeon !== false;
@@ -620,6 +697,9 @@
       antiLagCorner: apAntiLagCorner.checked,
       antiLagDelaySec: Math.min(60, Math.max(5, Number(apAntiLagDelaySec.value) || 12)),
       autoCloseIdleSec: Math.max(0, Number(apIdleSec.value) || 12),
+      autoUseTtsp: apAutoTtsp.checked,
+      autoUseTt: apAutoTt.checked,
+      autoUseQht: apAutoQht.checked,
       doDailyGifts: apDailyGifts.checked,
       doQuestHelper: apQuest.checked,
       doDungeon: apDungeon.checked,

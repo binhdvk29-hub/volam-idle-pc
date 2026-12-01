@@ -243,8 +243,48 @@ var __vlmTowerKiteStep = function (dt) {
   const tdCombatRepl =
     tdCombatAnchor + '\n  __vlmTowerKiteStep(A);';
   const rDAnchor = 'var rD = function () {';
+  const buffBridgeHelper = `
+window.__VLM_GAME_BUFFS__ = {
+  getState: function () {
+    if (typeof o === "undefined" || !o || !o.fac) return null;
+    const now = Date.now();
+    const buf = o.buf || {};
+    const remSec = function (k) {
+      const e = buf[k];
+      return e && e.until > now ? Math.max(0, Math.round((e.until - now) / 1000)) : 0;
+    };
+    const countInv = function (k) {
+      if (!Array.isArray(o.inv)) return 0;
+      let total = 0;
+      for (const it of o.inv) {
+        if (it && it.ktc && it.ktc.k === k) total += (it.ktc.c | 0);
+      }
+      return total;
+    };
+    return {
+      ttRem: remSec("tt"),
+      tt2Rem: remSec("tt2"),
+      luckRem: remSec("luck"),
+      ttCount: countInv("tt"),
+      ttspCount: countInv("ttsp"),
+      qhtCount: countInv("qht")
+    };
+  },
+  useBuffBottle: function (itemKey) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char" };
+    }
+    if (typeof c6 !== "function") return { ok: false, reason: "no_fn" };
+    const item = o.inv.find(function (a) {
+      return a && a.ktc && a.ktc.k === itemKey && (a.ktc.c | 0) > 0;
+    });
+    if (!item) return { ok: false, reason: "empty" };
+    return { ok: !!c6(item) };
+  }
+};
+`;
   if (patched.includes(tdCombatAnchor) && patched.includes(rDAnchor)) {
-    patched = patched.replace(rDAnchor, () => towerKiteHelper + '\n' + rDAnchor);
+    patched = patched.replace(rDAnchor, () => towerKiteHelper + '\n' + buffBridgeHelper + '\n' + rDAnchor);
     patched = patched.replace(tdCombatAnchor, () => tdCombatRepl);
   }
 

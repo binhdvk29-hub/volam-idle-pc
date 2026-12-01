@@ -148,7 +148,10 @@
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
       targetPriority: 'near', // 'near' | 'quest' | 'boss'
       antiLagCorner: true,    // Tự thoát góc lag / kẹt tường (ziczac 2 nhịp)
-      antiLagDelaySec: 12     // Số giây không có kill/EXP trước khi thoát góc lag
+      antiLagDelaySec: 12,    // Số giây không có kill/EXP trước khi thoát góc lag
+      autoUseTtsp: false,     // Tự dùng Tiên Thảo Lộ Đặc Biệt khi hết thời gian
+      autoUseTt: false,       // Tự dùng Tiên Thảo Lộ khi hết thời gian
+      autoUseQht: false       // Tự dùng Quế Hoa Tửu khi hết thời gian
     };
   }
 
