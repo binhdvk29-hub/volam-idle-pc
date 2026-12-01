@@ -922,7 +922,11 @@
           await withStealth(() => switchMode('tower'));
         } else {
           const rangeType = resolveCombatRange();
-          setAction(`Đang Leo Tháp (Kiểu đánh: ${rangeType})`);
+          setAction(
+            rangeType === 'OFF'
+              ? 'Đang Leo Tháp (Tắt né)'
+              : `Đang Leo Tháp (Né vòng: ${rangeType})`
+          );
         }
       } else {
         if (save.mode !== 'farm') {
@@ -976,6 +980,8 @@
       ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
       window.__VLM_TARGET_PRIO__ = state.config.autopilot.targetPriority || 'near';
+      window.__VLM_TOWER_KITE__ = state.config.autopilot.towerKiteMode || 'auto';
+      window.__VLM_COMBAT_RANGE__ = resolveCombatRange();
       if (state.config.autopilot.enabled) {
         // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
         state.lastMapCheckAt = 0;

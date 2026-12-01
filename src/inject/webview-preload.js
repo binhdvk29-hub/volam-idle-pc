@@ -58,6 +58,196 @@ function patchGameScriptSource(code) {
     patched = patched.replace(jDAnchor, jDRepl);
   }
 
+  const towerKiteHelper = `
+var __vlmIsSafeTowerPos = function (x, y) {
+  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || 3072;
+  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || 3072;
+  const padX = Math.min(175, bw * 0.14);
+  const padY = Math.min(145, bh * 0.14);
+  if (x < padX || x > bw - padX || y < padY + 30 || y > bh - padY) return false;
+  if (typeof wt === "function") {
+    if (!wt(x, y)) return false;
+    if (!wt(x + 26, y) || !wt(x - 26, y) || !wt(x, y + 16) || !wt(x, y - 16)) return false;
+  }
+  return true;
+};
+
+var __vlmTowerKiteStep = function (dt) {
+  const kiteMode = window.__VLM_TOWER_KITE__ || "auto";
+  if (kiteMode === "off" || !l.tower || l.town || l.dg || l.battlefield || l.deadT > 0 || l.stunT > 0) return;
+  if ($1() || hA() || actorActionLocked(v)) return;
+  if (typeof Y !== "undefined" && Y.hasMovementInput && Y.hasMovementInput()) return;
+
+  const live = _1().filter((e) => !e.dead && e.hp > 0);
+  if (!live.length) return;
+
+  const mainSkill = l.P && l.P.main;
+  const rawReach = mainSkill
+    ? (mainSkill.geo && mainSkill.geo.k === "self" ? (mainSkill.geo.r || mainSkill.rad) : mainSkill.rad)
+    : 140;
+
+  let isRanged = false;
+  if (kiteMode === "melee") isRanged = false;
+  else if (kiteMode === "ranged") isRanged = true;
+  else isRanged = mainSkill ? (!mainSkill.melee && rawReach >= 130) : (window.__VLM_COMBAT_RANGE__ !== "MELEE");
+
+  // Với cận chiến: chỉ chạy vòng né trong lúc hồi chiêu; khi sắp ra chiêu thì để auto áp sát đánh
+  if (!isRanged && l.atkT <= 0.08) return;
+
+  let sumX = 0, sumY = 0, minD = Infinity, nearest = live[0], maxMReach = 60;
+  for (const e of live) {
+    sumX += e.x;
+    sumY += e.y;
+    const d = q0(v, e);
+    const mr = e.ranged ? (e.reach || 200) : Math.max(((e.r || 17) + 24) / QA, Math.min(e.reach || 0, 90));
+    if (d < minD) {
+      minD = d;
+      nearest = e;
+      maxMReach = mr;
+    }
+  }
+
+  const focusTgt = (l.tgt && !l.tgt.dead && l.tgt.hp > 0 && live.includes(l.tgt)) ? l.tgt : nearest;
+  const cx = sumX / live.length;
+  const cy = sumY / live.length;
+  // Tâm quây quái: kết hợp mục tiêu chính (65%) và tâm đàn quái (35%) để vừa gom quái vừa không mất tầm chiêu
+  const ox = focusTgt.x * 0.65 + cx * 0.35;
+  const oy = focusTgt.y * 0.65 + cy * 0.35;
+
+  const effSkillR = Math.max(135, rawReach || 220);
+  const orbitR = isRanged
+    ? Math.max(105, Math.min(effSkillR * 0.85, Math.max(maxMReach + 55, effSkillR * 0.72)))
+    : Math.max(95, Math.min(145, maxMReach + 42));
+  const safeMin = isRanged
+    ? Math.min(orbitR - 12, maxMReach + 34)
+    : Math.max(70, maxMReach + 22);
+
+  // Nếu quái áp sát quá gần vòng nguy hiểm, không để l.moveTo kéo nhân vật lao thẳng vào quái
+  if (isRanged && l.moveTo && minD < safeMin && q0(v, focusTgt) <= effSkillR * 0.94) {
+    l.moveTo = null;
+  }
+
+  l.__vlmKiteDir = l.__vlmKiteDir || 1;
+  l.__vlmKiteFlipT = l.__vlmKiteFlipT || 0;
+  l.__vlmKiteStuckT = l.__vlmKiteStuckT || 0;
+  if (l.__vlmKiteLastX == null) {
+    l.__vlmKiteLastX = v.x;
+    l.__vlmKiteLastY = v.y;
+  }
+  l.__vlmKiteStuckT += dt;
+  if (l.__vlmKiteStuckT >= 0.45) {
+    const moved = Math.hypot(v.x - l.__vlmKiteLastX, v.y - l.__vlmKiteLastY);
+    l.__vlmKiteLastX = v.x;
+    l.__vlmKiteLastY = v.y;
+    l.__vlmKiteStuckT = 0;
+    if (moved < 4) {
+      l.__vlmKiteDir *= -1;
+      l.__vlmKiteFlipT = l.clock || 0;
+      l.__vlmKiteEscapeT = 0.7;
+    }
+  }
+  if (l.__vlmKiteEscapeT > 0) l.__vlmKiteEscapeT = Math.max(0, l.__vlmKiteEscapeT - dt);
+
+  const bw = (Z0 && Z0.bounds && Z0.bounds.w) || 3072;
+  const bh = (Z0 && Z0.bounds && Z0.bounds.h) || 3072;
+  const arenaCx = bw * 0.5;
+  const arenaCy = bh * 0.5;
+
+  const ix = (v.x - ox) / QA;
+  const iy = ((v.y - oy) * 2) / QA;
+  const baseAng = Math.atan2(iy, ix);
+  const desiredR = minD < safeMin ? orbitR + 22 : orbitR;
+
+  const candidates = [
+    { ang: baseAng + l.__vlmKiteDir * 0.55, rad: desiredR, dir: l.__vlmKiteDir, bias: 18 },
+    { ang: baseAng + l.__vlmKiteDir * 0.95, rad: desiredR, dir: l.__vlmKiteDir, bias: 10 },
+    { ang: baseAng + l.__vlmKiteDir * 0.45, rad: Math.max(95, desiredR - 25), dir: l.__vlmKiteDir, bias: 6 },
+    { ang: baseAng - l.__vlmKiteDir * 0.65, rad: desiredR, dir: -l.__vlmKiteDir, bias: 0 },
+    { ang: baseAng - l.__vlmKiteDir * 1.05, rad: desiredR, dir: -l.__vlmKiteDir, bias: -4 }
+  ];
+
+  // Bổ sung điểm kéo về tâm đấu trường nếu nhân vật đang gần góc/mép tường
+  const centerAng = Math.atan2(((arenaCy - oy) * 2) / QA, (arenaCx - ox) / QA);
+  candidates.push({ ang: centerAng, rad: desiredR, dir: l.__vlmKiteDir, bias: !__vlmIsSafeTowerPos(v.x, v.y) || l.__vlmKiteEscapeT > 0 ? 28 : -10 });
+
+  let best = null;
+  let bestScore = -1e9;
+  const maxSkillCap = isRanged ? effSkillR * 0.95 : orbitR * 1.3;
+
+  for (const c of candidates) {
+    const tx = ox + Math.cos(c.ang) * c.rad * QA;
+    const ty = oy + Math.sin(c.ang) * c.rad * QA * 0.5;
+    if (typeof wt === "function" && !wt(tx, ty)) continue;
+    if (typeof $5 === "function" && !$5(v.x, v.y, tx, ty)) continue;
+
+    let score = c.bias;
+    if (__vlmIsSafeTowerPos(tx, ty)) score += 60;
+    else score -= 45;
+
+    const dNear = q0({ x: tx, y: ty }, nearest);
+    if (dNear >= safeMin) score += 35;
+    else score -= (safeMin - dNear) * 1.2;
+
+    const dFoc = q0({ x: tx, y: ty }, focusTgt);
+    if (dFoc <= maxSkillCap) score += 20;
+    else score -= (dFoc - maxSkillCap) * 0.6;
+
+    // Ưu tiên điểm gần tâm bản đồ hơn nếu đang ở rìa
+    const distFromCenter = Math.hypot(tx - arenaCx, ty - arenaCy);
+    score -= distFromCenter * 0.015;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = { tx, ty, dir: c.dir };
+    }
+  }
+
+  let goalX, goalY;
+  if (best) {
+    if (best.dir !== l.__vlmKiteDir && (l.clock || 0) - l.__vlmKiteFlipT > 0.7) {
+      l.__vlmKiteDir = best.dir;
+      l.__vlmKiteFlipT = l.clock || 0;
+    }
+    goalX = best.tx;
+    goalY = best.ty;
+  } else {
+    // Dự phòng: chạy về trung tâm đấu trường nếu tất cả hướng quanh quái bị kẹt
+    goalX = arenaCx;
+    goalY = arenaCy;
+  }
+
+  const dx = goalX - v.x;
+  const dy = goalY - v.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 4) return;
+
+  const step = 150 * Ra() * dt;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const moved = typeof gt === "function"
+    ? gt(v, v.x + ux * step, v.y + uy * step)
+    : false;
+  if (moved) {
+    v.face = ux >= 0 ? 1 : -1;
+    if (typeof kn === "function" && v.act !== "at") v.dir = kn(ux, uy);
+  } else if (typeof wa === "function") {
+    wa(v, goalX, goalY, step);
+  }
+};
+`;
+
+  const tdCombatAnchor =
+    '      !(l.stunT > 0) && !actorActionLocked(v) &&\n' +
+    '        !(hA() && !l.manTgt) &&\n' +
+    '        (l.atkT <= 0 && (l.atkT = oD()))));';
+  const tdCombatRepl =
+    tdCombatAnchor + '\n  __vlmTowerKiteStep(A);';
+  const rDAnchor = 'var rD = function () {';
+  if (patched.includes(tdCombatAnchor) && patched.includes(rDAnchor)) {
+    patched = patched.replace(rDAnchor, () => towerKiteHelper + '\n' + rDAnchor);
+    patched = patched.replace(tdCombatAnchor, () => tdCombatRepl);
+  }
+
   return patched;
 }
 
