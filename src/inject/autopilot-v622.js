@@ -31,11 +31,19 @@
         towerKiteMode: 'auto',
         autoSellTown: false,
         autoRide: false,
-        ensureAutoCombat: true
+        ensureAutoCombat: true,
+        antiLagCorner: true,
+        antiLagDelaySec: 12
       }
     },
     // Trạng thái nội bộ
     busy: false,
+    antiLagRunning: false,
+    antiLagStuckSince: 0,
+    antiLagLastKills: null,
+    antiLagLastXp: '',
+    antiLagLastStage: '',
+    antiLagPatternIdx: 0,
     lastHumanAt: Date.now(),
     loadingLastCount: '',
     loadingStuckSince: 0,
@@ -60,7 +68,9 @@
   const pendingRafMap = new Map();
 
   window.requestAnimationFrame = function (cb) {
-    const limit = state.config.ultraLight ? 1.5 : (Number(state.config.fpsLimit) || 60);
+    const limit = state.antiLagRunning
+      ? 30
+      : (state.config.ultraLight ? 1.5 : (Number(state.config.fpsLimit) || 60));
     if (limit >= 60) {
       return nativeRAF(cb);
     }
@@ -643,14 +653,144 @@
     return 'RANGED';
   }
 
+  function isGameAutoCombatOn(save) {
+    const ctrlBtn = document.getElementById('ctrlBtn');
+    if (ctrlBtn) {
+      if (ctrlBtn.classList.contains('on')) return true;
+      if (ctrlBtn.getAttribute('aria-pressed') === 'true') return true;
+    }
+    if (save && save.ctrl === 'auto') return true;
+    return false;
+  }
+
   function ensureAutoCombatEnabled() {
     if (!state.config.autopilot.ensureAutoCombat) return;
+    if (state.antiLagRunning) return;
     const ctrlBtn = document.getElementById('ctrlBtn');
     if (!ctrlBtn) return;
     const txt = (ctrlBtn.textContent || '').trim();
-    if (/manual|thủ công|tắt/i.test(txt)) {
+    const isOff =
+      ctrlBtn.getAttribute('aria-pressed') === 'false' ||
+      (!ctrlBtn.classList.contains('on') && /tự điều khiển|manual|thủ công|tắt/i.test(`${txt} ${ctrlBtn.title || ''}`));
+    if (isOff) {
       safeClick(ctrlBtn);
       setAction('Bật lại Auto chiến đấu (#ctrlBtn)');
+    }
+  }
+
+  // ==================== THOÁT GÓC LAG (PHƯƠNG ÁN B: ZICZAC 2 NHỊP) ====================
+  const ANTI_LAG_PATTERNS = [
+    [['ArrowRight', 'ArrowDown'], ['ArrowRight', 'ArrowUp']],
+    [['ArrowLeft', 'ArrowUp'], ['ArrowLeft', 'ArrowDown']],
+    [['ArrowRight', 'ArrowUp'], ['ArrowLeft', 'ArrowUp']],
+    [['ArrowLeft', 'ArrowDown'], ['ArrowRight', 'ArrowDown']],
+    [['ArrowDown'], ['ArrowRight', 'ArrowDown']],
+    [['ArrowUp'], ['ArrowLeft', 'ArrowUp']],
+    [['ArrowRight'], ['ArrowRight', 'ArrowUp']],
+    [['ArrowLeft'], ['ArrowLeft', 'ArrowDown']]
+  ];
+
+  function dispatchMoveKey(type, key) {
+    try {
+      const target = document.body || window;
+      target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+    } catch (_) {}
+  }
+
+  async function runAntiLagZigzag() {
+    const idx = state.antiLagPatternIdx % ANTI_LAG_PATTERNS.length;
+    const [step1Keys, step2Keys] = ANTI_LAG_PATTERNS[idx];
+    const saveBefore = readSaveState()?.save || null;
+    const wasAuto = isGameAutoCombatOn(saveBefore);
+
+    state.antiLagRunning = true;
+    setAction(`Thoát góc lag ziczac (${idx + 1}/${ANTI_LAG_PATTERNS.length})`);
+    try {
+      step1Keys.forEach((k) => dispatchMoveKey('keydown', k));
+      await sleep(720);
+      step1Keys.forEach((k) => dispatchMoveKey('keyup', k));
+
+      await sleep(60);
+
+      step2Keys.forEach((k) => dispatchMoveKey('keydown', k));
+      await sleep(620);
+      step2Keys.forEach((k) => dispatchMoveKey('keyup', k));
+
+      await sleep(90);
+      if (wasAuto) {
+        const ctrlBtn = document.getElementById('ctrlBtn');
+        if (ctrlBtn && !ctrlBtn.classList.contains('on')) {
+          safeClick(ctrlBtn);
+        }
+      }
+    } finally {
+      ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].forEach((k) => dispatchMoveKey('keyup', k));
+      state.antiLagRunning = false;
+      state.antiLagPatternIdx = (idx + 1) % ANTI_LAG_PATTERNS.length;
+      state.antiLagStuckSince = Date.now();
+    }
+  }
+
+  function resetAntiLagTracker() {
+    state.antiLagStuckSince = 0;
+  }
+
+  async function checkAntiLagCorner() {
+    const ap = state.config.autopilot;
+    if (!ap.antiLagCorner) {
+      resetAntiLagTracker();
+      return;
+    }
+    if (state.busy || state.antiLagRunning || !isInGame()) return;
+
+    const save = readSaveState()?.save || null;
+    const townBar = document.getElementById('townBar');
+    if (townBar && isVisible(townBar)) {
+      resetAntiLagTracker();
+      return;
+    }
+    if (save?.mode === 'town' || !isGameAutoCombatOn(save)) {
+      resetAntiLagTracker();
+      return;
+    }
+
+    const hpText = document.getElementById('hpTxt')?.textContent?.trim() || '';
+    if (/^0\s*\//.test(hpText)) {
+      resetAntiLagTracker();
+      return;
+    }
+
+    const now = Date.now();
+    if (now - state.lastHumanAt < 4000) {
+      state.antiLagStuckSince = now;
+      return;
+    }
+
+    const kills = Number(save?.totalKills ?? 0);
+    const xpText = document.getElementById('xpTxt')?.textContent?.trim() || '';
+    const stageText = document.getElementById('stageLbl')?.textContent?.trim() || '';
+
+    const changed =
+      state.antiLagLastKills === null ||
+      kills !== state.antiLagLastKills ||
+      xpText !== state.antiLagLastXp ||
+      stageText !== state.antiLagLastStage;
+
+    const killedMore = state.antiLagLastKills !== null && kills > state.antiLagLastKills;
+    if (changed) {
+      state.antiLagLastKills = kills;
+      state.antiLagLastXp = xpText;
+      state.antiLagLastStage = stageText;
+      state.antiLagStuckSince = now;
+      if (killedMore) {
+        state.antiLagPatternIdx = 0;
+      }
+      return;
+    }
+
+    const delaySec = Math.min(60, Math.max(5, Number(ap.antiLagDelaySec) || 12));
+    if (state.antiLagStuckSince && now - state.antiLagStuckSince >= delaySec * 1000) {
+      await runAntiLagZigzag();
     }
   }
 
@@ -750,7 +890,10 @@
     // 2. Trong game: tự đóng modal/panel khi rảnh > 12s
     checkIdleAutoClose();
 
-    // 3. Chạy 1 nhịp AutoPilot v622
+    // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
+    checkAntiLagCorner();
+
+    // 4. Chạy 1 nhịp AutoPilot v622
     runAutoPilotTick();
   }, 2000);
 

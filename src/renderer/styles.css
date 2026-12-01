@@ -365,6 +365,38 @@ button {
   color: #7DD3FC;
 }
 
+.zoom-pill {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(184, 148, 76, 0.45);
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(18, 26, 22, 0.92);
+}
+
+.zoom-pill .btn-zoom-step {
+  border: none;
+  border-radius: 0;
+  padding: 2px 5px;
+  background: transparent;
+}
+
+.zoom-pill .btn-zoom-val {
+  border: none;
+  border-left: 1px solid rgba(184, 148, 76, 0.28);
+  border-right: 1px solid rgba(184, 148, 76, 0.28);
+  border-radius: 0;
+  padding: 2px 5px;
+  min-width: 38px;
+  text-align: center;
+  color: var(--gold-bright);
+  background: transparent;
+}
+
+.zoom-pill .btn-mini:hover {
+  background: rgba(212, 175, 94, 0.16);
+}
+
 .webview-wrap {
   flex: 1;
   position: relative;
@@ -709,6 +741,42 @@ button {
 .form-row select,
 .form-row input {
   min-width: 260px;
+}
+
+.zoom-ctrl-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.zoom-ctrl-box input[type="range"] {
+  min-width: 110px;
+  width: 120px;
+  accent-color: var(--gold-border);
+}
+
+.zoom-ctrl-box input[type="number"] {
+  min-width: 62px;
+  width: 64px;
+  text-align: center;
+}
+
+.zoom-unit {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.zoom-presets {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.zoom-preset.active {
+  background: var(--btn-active-bg);
+  border-color: var(--gold-bright);
+  color: var(--gold-bright);
 }
 
 .checkbox-grid {

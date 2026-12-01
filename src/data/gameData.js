@@ -145,7 +145,9 @@
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'off'
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
-      ensureAutoCombat: true  // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
+      ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
+      antiLagCorner: true,    // Tự thoát góc lag / kẹt tường (ziczac 2 nhịp)
+      antiLagDelaySec: 12     // Số giây không có kill/EXP trước khi thoát góc lag
     };
   }
 
@@ -159,6 +161,7 @@
       characterSlot: 0, // 0, 1, 2 (tương ứng Ô nhân vật 1, 2, 3)
       autoLogin: false,
       ultraLight: false,
+      zoomPercent: 100,
       autopilot: createDefaultAutopilotConfig()
     };
   }

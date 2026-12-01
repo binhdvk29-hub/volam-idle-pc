@@ -43,6 +43,7 @@ function loadConfig() {
         id: `tab_${i}`,
         characterSlot: [0, 1, 2].includes(Number(saved.characterSlot)) ? Number(saved.characterSlot) : 0,
         ultraLight: Boolean(saved.ultraLight),
+        zoomPercent: Math.min(150, Math.max(30, Number(saved.zoomPercent) || 100)),
         autopilot: {
           ...def.autopilot,
           ...(saved.autopilot || {})

@@ -33,7 +33,11 @@
   const apStealth = document.getElementById('apStealth');
   const apEnsureCombat = document.getElementById('apEnsureCombat');
   const apAutoSell = document.getElementById('apAutoSell');
+  const apAntiLagCorner = document.getElementById('apAntiLagCorner');
+  const apAntiLagDelaySec = document.getElementById('apAntiLagDelaySec');
   const apIdleSec = document.getElementById('apIdleSec');
+  const apZoomRange = document.getElementById('apZoomRange');
+  const apZoomPercent = document.getElementById('apZoomPercent');
   const apDailyGifts = document.getElementById('apDailyGifts');
   const apQuest = document.getElementById('apQuest');
   const apDungeon = document.getElementById('apDungeon');
@@ -199,6 +203,11 @@
           <span class="tab-stats" id="stats_${index}">Đang kết nối...</span>
         </div>
         <div class="tab-controls">
+          <div class="zoom-pill" title="Thu phóng giao diện game tab này (%)">
+            <button class="btn-mini btn-zoom-step" id="zoomDecBtn_${index}" title="Thu nhỏ (-5%)">−</button>
+            <button class="btn-mini btn-zoom-val" id="zoomValBtn_${index}" title="Bấm để đặt lại 100%">${clampZoom(tab.zoomPercent)}%</button>
+            <button class="btn-mini btn-zoom-step" id="zoomIncBtn_${index}" title="Phóng to (+5%)">+</button>
+          </div>
           <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Auto tab này">Auto</button>
           <button class="btn-mini ${tab.ultraLight ? 'ultra-on' : ''}" id="ultraBtn_${index}" title="Bật/Tắt chế độ Siêu nhẹ cho tab này">Siêu nhẹ</button>
           <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc (#bSellTown)">Bán</button>
@@ -224,10 +233,23 @@
       try {
         wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight));
       } catch (_) {}
+      applyTabZoom(index);
       injectIntoWebview(index);
     });
     wv.addEventListener('did-finish-load', () => {
+      applyTabZoom(index);
+      setTimeout(() => applyTabZoom(index), 150);
       injectIntoWebview(index);
+    });
+
+    card.querySelector(`#zoomDecBtn_${index}`).addEventListener('click', () => {
+      setTabZoom(index, clampZoom(config.tabs[index].zoomPercent) - 5);
+    });
+    card.querySelector(`#zoomValBtn_${index}`).addEventListener('click', () => {
+      setTabZoom(index, 100);
+    });
+    card.querySelector(`#zoomIncBtn_${index}`).addEventListener('click', () => {
+      setTabZoom(index, clampZoom(config.tabs[index].zoomPercent) + 5);
     });
 
     card.querySelector(`#autoBtn_${index}`).addEventListener('click', async () => {
@@ -288,6 +310,32 @@
     }
   }
 
+  function clampZoom(val) {
+    const n = Math.round(Number(val) || 100);
+    return Math.min(150, Math.max(30, n));
+  }
+
+  function applyTabZoom(index) {
+    const tab = config.tabs[index];
+    const wv = webviewMap.get(index);
+    const pct = clampZoom(tab?.zoomPercent);
+    const zoomBtn = document.getElementById(`zoomValBtn_${index}`);
+    if (zoomBtn) zoomBtn.textContent = `${pct}%`;
+    if (!wv) return;
+    try {
+      wv.setZoomFactor(pct / 100);
+      wv.executeJavaScript("window.dispatchEvent(new Event('resize'))").catch(() => {});
+    } catch (_) {}
+  }
+
+  async function setTabZoom(index, nextPct) {
+    const tab = config.tabs[index];
+    if (!tab) return;
+    tab.zoomPercent = clampZoom(nextPct);
+    applyTabZoom(index);
+    await window.vlmAPI.saveConfig(config);
+  }
+
   async function toggleTabUltraLight(index, forceValue) {
     const tab = config.tabs[index];
     if (!tab) return;
@@ -326,6 +374,10 @@
     }
     if (tab.ultraLight) {
       renderUltraOverlay(index, telemetryMap.get(index));
+    }
+    const zoomBtn = document.getElementById(`zoomValBtn_${index}`);
+    if (zoomBtn) {
+      zoomBtn.textContent = `${clampZoom(tab.zoomPercent)}%`;
     }
   }
 
@@ -518,6 +570,15 @@
   }
 
   // ==================== AUTOPILOT MODAL ====================
+  function setZoomModalControls(pct) {
+    const clamped = clampZoom(pct);
+    apZoomRange.value = String(clamped);
+    apZoomPercent.value = String(clamped);
+    document.querySelectorAll('.zoom-preset').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.zoom) === clamped);
+    });
+  }
+
   function loadAutoFormForTab(index) {
     const tab = config.tabs[index];
     const ap = tab.autopilot;
@@ -526,7 +587,10 @@
     apStealth.checked = ap.stealthMode !== false;
     apEnsureCombat.checked = ap.ensureAutoCombat !== false;
     apAutoSell.checked = Boolean(ap.autoSellTown);
+    apAntiLagCorner.checked = ap.antiLagCorner !== false;
+    apAntiLagDelaySec.value = String(ap.antiLagDelaySec ?? 12);
     apIdleSec.value = String(ap.autoCloseIdleSec ?? 12);
+    setZoomModalControls(tab.zoomPercent);
     apDailyGifts.checked = ap.doDailyGifts !== false;
     apQuest.checked = ap.doQuestHelper !== false;
     apDungeon.checked = ap.doDungeon !== false;
@@ -544,6 +608,8 @@
       stealthMode: apStealth.checked,
       ensureAutoCombat: apEnsureCombat.checked,
       autoSellTown: apAutoSell.checked,
+      antiLagCorner: apAntiLagCorner.checked,
+      antiLagDelaySec: Math.min(60, Math.max(5, Number(apAntiLagDelaySec.value) || 12)),
       autoCloseIdleSec: Math.max(0, Number(apIdleSec.value) || 12),
       doDailyGifts: apDailyGifts.checked,
       doQuestHelper: apQuest.checked,
@@ -667,14 +733,22 @@
       openAccountsModal();
     });
 
+    apZoomRange.addEventListener('input', () => setZoomModalControls(apZoomRange.value));
+    apZoomPercent.addEventListener('input', () => setZoomModalControls(apZoomPercent.value));
+    document.querySelectorAll('.zoom-preset').forEach((btn) => {
+      btn.addEventListener('click', () => setZoomModalControls(btn.dataset.zoom));
+    });
+
     document.getElementById('saveSingleAutoBtn').addEventListener('click', async () => {
       const idx = activeAutoModalTab;
       config.tabs[idx].ultraLight = apUltraLight.checked;
+      config.tabs[idx].zoomPercent = clampZoom(apZoomPercent.value);
       config.tabs[idx].autopilot = {
         ...config.tabs[idx].autopilot,
         ...collectAutoForm()
       };
       refreshTabHeaderStatic(idx);
+      applyTabZoom(idx);
       syncTopbarFromConfig();
       renderAutoTabStrip();
       await persistAndPushAll();
@@ -684,13 +758,16 @@
     document.getElementById('applyAllTabsAutoBtn').addEventListener('click', async () => {
       const common = collectAutoForm();
       const ultraAll = apUltraLight.checked;
+      const zoomAll = clampZoom(apZoomPercent.value);
       for (let i = 0; i < 8; i++) {
         config.tabs[i].ultraLight = ultraAll;
+        config.tabs[i].zoomPercent = zoomAll;
         config.tabs[i].autopilot = {
           ...config.tabs[i].autopilot,
           ...common
         };
         refreshTabHeaderStatic(i);
+        applyTabZoom(i);
       }
       syncTopbarFromConfig();
       renderAutoTabStrip();

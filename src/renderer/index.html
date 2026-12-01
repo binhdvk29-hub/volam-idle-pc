@@ -105,10 +105,30 @@
           <label class="chk"><input type="checkbox" id="apStealth" /> Stealth Mode (ẩn modal khi auto bấm)</label>
           <label class="chk"><input type="checkbox" id="apEnsureCombat" /> Luôn giữ chiến đấu Auto (#ctrlBtn)</label>
           <label class="chk"><input type="checkbox" id="apAutoSell" /> Tự bán đồ không khớp lọc (#bSellTown)</label>
+          <label class="chk"><input type="checkbox" id="apAntiLagCorner" /> Tự thoát góc lag / kẹt tường (ziczac)</label>
+        </div>
+        <div class="form-row">
+          <label>Thời gian chờ thoát góc lag khi không gây sát thương (giây)</label>
+          <input type="number" id="apAntiLagDelaySec" min="5" max="60" value="12" />
         </div>
         <div class="form-row">
           <label>Tự đóng modal / thu gọn panel sau khi rảnh (giây)</label>
           <input type="number" id="apIdleSec" min="0" max="120" value="12" />
+        </div>
+        <div class="form-row zoom-row">
+          <label>Thu phóng giao diện Tab (Zoom %)</label>
+          <div class="zoom-ctrl-box">
+            <input type="range" id="apZoomRange" min="30" max="150" step="5" value="100" />
+            <input type="number" id="apZoomPercent" min="30" max="150" step="5" value="100" />
+            <span class="zoom-unit">%</span>
+            <div class="zoom-presets">
+              <button type="button" class="btn-mini zoom-preset" data-zoom="55">55%</button>
+              <button type="button" class="btn-mini zoom-preset" data-zoom="65">65%</button>
+              <button type="button" class="btn-mini zoom-preset" data-zoom="75">75%</button>
+              <button type="button" class="btn-mini zoom-preset" data-zoom="85">85%</button>
+              <button type="button" class="btn-mini zoom-preset" data-zoom="100">100%</button>
+            </div>
+          </div>
         </div>
 
         <div class="section-title">Thứ tự Hoạt động ngày (Chuẩn v622)</div>
