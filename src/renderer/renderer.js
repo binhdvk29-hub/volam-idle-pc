@@ -5,6 +5,7 @@
 
   let config = null;
   let injectBundle = '';
+  let webviewPreloadUrl = '';
   let activeSingleIndex = 0;
   let activeAutoModalTab = 0;
   const webviewMap = new Map(); // tabIndex -> <webview>
@@ -45,6 +46,7 @@
   const apAfterDaily = document.getElementById('apAfterDaily');
   const apFarmMap = document.getElementById('apFarmMap');
   const apMainSkill = document.getElementById('apMainSkill');
+  const apTargetPriority = document.getElementById('apTargetPriority');
   const apTowerKite = document.getElementById('apTowerKite');
 
   // Update controls
@@ -64,6 +66,7 @@
     config.viewMode = 'normal';
   }
   injectBundle = await window.vlmAPI.getInjectBundle();
+  webviewPreloadUrl = await window.vlmAPI.getWebviewPreloadUrl();
 
   populateStaticDropdowns();
   syncTopbarFromConfig();
@@ -220,6 +223,7 @@
           id="wv_${index}"
           src="${GAME_URL}"
           partition="persist:tab_${index}"
+          preload="${escapeAttr(webviewPreloadUrl)}"
           allowpopups="false"
         ></webview>
         <div class="ultra-overlay ${tab.ultraLight ? '' : 'hidden'}" id="ultraOverlay_${index}"></div>
@@ -598,6 +602,7 @@
     apAfterDaily.value = ap.afterDailyMode || 'farm';
     apFarmMap.value = `${ap.farmZone || 0}:${ap.farmAlt || 0}`;
     apMainSkill.value = ap.mainSkillName || '';
+    apTargetPriority.value = ap.targetPriority || 'near';
     apTowerKite.value = ap.towerKiteMode || 'auto';
   }
 
@@ -619,6 +624,7 @@
       farmZone: Number.isFinite(z) ? z : 0,
       farmAlt: Number.isFinite(a) ? a : 0,
       mainSkillName: apMainSkill.value,
+      targetPriority: apTargetPriority.value || 'near',
       towerKiteMode: apTowerKite.value
     };
   }

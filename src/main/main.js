@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 const { createDefaultTab } = require('../data/gameData');
@@ -167,6 +168,9 @@ function registerIpc() {
     const gameDataSrc = fs.readFileSync(path.join(__dirname, '../data/gameData.js'), 'utf-8');
     const autopilotSrc = fs.readFileSync(path.join(__dirname, '../inject/autopilot-v622.js'), 'utf-8');
     return `${gameDataSrc}\n;\n${autopilotSrc}`;
+  });
+  ipcMain.handle('inject:getPreloadUrl', () => {
+    return pathToFileURL(path.join(__dirname, '../inject/webview-preload.js')).toString();
   });
 
   ipcMain.handle('session:clearTab', async (_e, tabIndex) => {

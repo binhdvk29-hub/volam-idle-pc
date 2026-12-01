@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('vlmAPI', {
   loadConfig: () => ipcRenderer.invoke('config:load'),
   saveConfig: (cfg) => ipcRenderer.invoke('config:save', cfg),
   getInjectBundle: () => ipcRenderer.invoke('inject:getBundle'),
+  getWebviewPreloadUrl: () => ipcRenderer.invoke('inject:getPreloadUrl'),
   clearTabSession: (tabIndex) => ipcRenderer.invoke('session:clearTab', tabIndex),
   exportAccountsJson: (payload) => ipcRenderer.invoke('accounts:exportJson', payload),
   importAccountsJson: () => ipcRenderer.invoke('accounts:importJson'),

@@ -146,6 +146,7 @@
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
+      targetPriority: 'near', // 'near' | 'quest' | 'boss'
       antiLagCorner: true,    // Tự thoát góc lag / kẹt tường (ziczac 2 nhịp)
       antiLagDelaySec: 12     // Số giây không có kill/EXP trước khi thoát góc lag
     };

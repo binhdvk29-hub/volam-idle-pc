@@ -5,6 +5,7 @@
 
   const STEALTH_STYLE_ID = '__vlm_stealth_ui_css';
   const VIEW_MODE_STYLE_ID = '__vlm_view_mode_css';
+  const LAYOUT_FIX_STYLE_ID = '__vlm_base_layout_fix_css';
 
   const state = {
     config: {
@@ -32,6 +33,7 @@
         autoSellTown: false,
         autoRide: false,
         ensureAutoCombat: true,
+        targetPriority: 'near',
         antiLagCorner: true,
         antiLagDelaySec: 12
       }
@@ -126,6 +128,67 @@
       };
     });
   }
+
+  // ==================== BASE LAYOUT FIX (HIỂN THỊ ĐỦ TAB TRONG MANAGER) ====================
+  function ensureBaseLayoutFix() {
+    let fixEl = document.getElementById(LAYOUT_FIX_STYLE_ID);
+    if (!fixEl) {
+      fixEl = document.createElement('style');
+      fixEl.id = LAYOUT_FIX_STYLE_ID;
+      fixEl.textContent = `
+        body.u20 #panel {
+          max-width: calc(100vw - 12px) !important;
+          max-height: calc(100vh - 16px) !important;
+          overflow: auto !important;
+          box-sizing: border-box !important;
+        }
+        body.u20 #panel .tab,
+        body.u2m #panel .tab {
+          height: auto !important;
+          min-height: 100%;
+          overflow: visible !important;
+        }
+        body.u2m #app {
+          width: 100vw !important;
+          max-width: 100vw !important;
+        }
+        body.u2m #panel {
+          overflow: auto !important;
+        }
+        body.u2m #tabs button {
+          font-size: 9px !important;
+          text-overflow: ellipsis !important;
+        }
+        body #modal .mbox {
+          max-width: calc(100vw - 16px) !important;
+          max-height: calc(100vh - 16px) !important;
+          overflow: auto !important;
+        }
+        @media (max-width: 780px) {
+          body.u20.u20win[data-u2t=inv] #panel {
+            left: 50% !important;
+            right: auto !important;
+            transform: translateX(-50%) !important;
+          }
+        }
+        @media (max-height: 620px) {
+          body.u20 #panel {
+            top: 8px !important;
+            max-height: calc(100vh - 16px) !important;
+          }
+        }
+        @media (max-width: 540px) {
+          body #panel .u2char,
+          body #panel .u2forge,
+          body #panel .u2quest {
+            grid-template-columns: minmax(0, 1fr) !important;
+          }
+        }
+      `;
+      document.head.appendChild(fixEl);
+    }
+  }
+  ensureBaseLayoutFix();
 
   // ==================== VIEW MODE CSS ====================
   function applyViewMode(mode) {
@@ -910,7 +973,9 @@
         }
       };
       const effectiveMode = state.config.ultraLight ? 'ultra-light' : (state.config.viewMode || 'normal');
+      ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
+      window.__VLM_TARGET_PRIO__ = state.config.autopilot.targetPriority || 'near';
       if (state.config.autopilot.enabled) {
         // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
         state.lastMapCheckAt = 0;
