@@ -6,6 +6,7 @@
   let config = null;
   let injectBundle = '';
   let activeSingleIndex = 0;
+  let activeAutoModalTab = 0;
   const webviewMap = new Map(); // tabIndex -> <webview>
   const telemetryMap = new Map(); // tabIndex -> last telemetry
 
@@ -25,9 +26,10 @@
   const autoModal = document.getElementById('autoModal');
   const updateModal = document.getElementById('updateModal');
 
-  // AutoPilot modal controls
-  const apTabSelect = document.getElementById('apTabSelect');
+  // Tuỳ Chọn modal controls
+  const apTabStrip = document.getElementById('apTabStrip');
   const apEnabled = document.getElementById('apEnabled');
+  const apUltraLight = document.getElementById('apUltraLight');
   const apStealth = document.getElementById('apStealth');
   const apEnsureCombat = document.getElementById('apEnsureCombat');
   const apAutoSell = document.getElementById('apAutoSell');
@@ -51,6 +53,12 @@
   appVersionBadge.textContent = `PC v${ver} • v622`;
 
   config = await window.vlmAPI.loadConfig();
+  if (config.viewMode === 'ultra-light') {
+    config.tabs.forEach((t) => {
+      t.ultraLight = true;
+    });
+    config.viewMode = 'normal';
+  }
   injectBundle = await window.vlmAPI.getInjectBundle();
 
   populateStaticDropdowns();
@@ -59,15 +67,27 @@
   bindEvents();
   startTelemetryLoop();
 
-  // ==================== DROPDOWNS (39 MAPS + SKILLS 90/150) ====================
-  function populateStaticDropdowns() {
-    apTabSelect.innerHTML = '';
+  // ==================== DROPDOWNS & TAB STRIP ====================
+  function renderAutoTabStrip() {
+    apTabStrip.innerHTML = '';
     for (let i = 0; i < 8; i++) {
-      const opt = document.createElement('option');
-      opt.value = String(i);
-      opt.textContent = `Tab ${i + 1} (${config.tabs[i].label || 'Tài khoản ' + (i + 1)})`;
-      apTabSelect.appendChild(opt);
+      const tab = config.tabs[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ap-tab-btn ${i === activeAutoModalTab ? 'active' : ''}`;
+      btn.title = `Tab ${i + 1} (${tab.label || 'Tài khoản ' + (i + 1)})`;
+      btn.innerHTML = `<span class="ap-dot ${tab.autopilot?.enabled ? 'on' : ''}"></span><span>Tab ${i + 1}</span>`;
+      btn.addEventListener('click', () => {
+        activeAutoModalTab = i;
+        renderAutoTabStrip();
+        loadAutoFormForTab(i);
+      });
+      apTabStrip.appendChild(btn);
     }
+  }
+
+  function populateStaticDropdowns() {
+    renderAutoTabStrip();
 
     apFarmMap.innerHTML = '';
     GAME_DATA.FARM_MAPS.forEach((m) => {
@@ -107,7 +127,9 @@
   // ==================== TOPBAR SYNC ====================
   function syncTopbarFromConfig() {
     tabCountSelect.value = String(config.tabCount);
-    viewModeSelect.value = config.viewMode || 'normal';
+    const activeTabs = config.tabs.slice(0, config.tabCount);
+    const allUltra = activeTabs.length > 0 && activeTabs.every((t) => Boolean(t.ultraLight));
+    viewModeSelect.value = allUltra ? 'ultra-light' : (config.viewMode || 'normal');
 
     layoutGroup.querySelectorAll('.seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.layout === config.layout);
@@ -177,7 +199,8 @@
           <span class="tab-stats" id="stats_${index}">Đang kết nối...</span>
         </div>
         <div class="tab-controls">
-          <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt AutoPilot tab này">Auto</button>
+          <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Auto tab này">Auto</button>
+          <button class="btn-mini ${tab.ultraLight ? 'ultra-on' : ''}" id="ultraBtn_${index}" title="Bật/Tắt chế độ Siêu nhẹ cho tab này">Siêu nhẹ</button>
           <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc (#bSellTown)">Bán</button>
           <button class="btn-mini" id="reloadBtn_${index}" title="Tải lại tab">↻</button>
           <button class="btn-mini" id="focusBtn_${index}" title="Phóng to tab này">⤢</button>
@@ -190,6 +213,7 @@
           partition="persist:tab_${index}"
           allowpopups="false"
         ></webview>
+        <div class="ultra-overlay ${tab.ultraLight ? '' : 'hidden'}" id="ultraOverlay_${index}"></div>
       </div>
     `;
 
@@ -197,6 +221,9 @@
     webviewMap.set(index, wv);
 
     wv.addEventListener('dom-ready', () => {
+      try {
+        wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight));
+      } catch (_) {}
       injectIntoWebview(index);
     });
     wv.addEventListener('did-finish-load', () => {
@@ -206,7 +233,18 @@
     card.querySelector(`#autoBtn_${index}`).addEventListener('click', async () => {
       config.tabs[index].autopilot.enabled = !config.tabs[index].autopilot.enabled;
       refreshTabHeaderStatic(index);
+      renderUltraOverlay(index, telemetryMap.get(index));
       await persistAndPushAll();
+    });
+
+    card.querySelector(`#ultraBtn_${index}`).addEventListener('click', () => {
+      toggleTabUltraLight(index);
+    });
+
+    card.querySelector(`#ultraOverlay_${index}`).addEventListener('click', (e) => {
+      if (e.target.closest('[data-exit-ultra]')) {
+        toggleTabUltraLight(index, false);
+      }
     });
 
     card.querySelector(`#sellBtn_${index}`).addEventListener('click', () => {
@@ -250,12 +288,44 @@
     }
   }
 
+  async function toggleTabUltraLight(index, forceValue) {
+    const tab = config.tabs[index];
+    if (!tab) return;
+    tab.ultraLight = typeof forceValue === 'boolean' ? forceValue : !tab.ultraLight;
+    refreshTabHeaderStatic(index);
+    syncTopbarFromConfig();
+    await window.vlmAPI.saveConfig(config);
+    await pushConfigToWebview(index);
+  }
+
   function refreshTabHeaderStatic(index) {
     const tab = config.tabs[index];
     const autoBtn = document.getElementById(`autoBtn_${index}`);
     if (autoBtn) {
       autoBtn.classList.toggle('on', Boolean(tab.autopilot.enabled));
       autoBtn.textContent = tab.autopilot.enabled ? 'Auto: ON' : 'Auto';
+    }
+    const ultraBtn = document.getElementById(`ultraBtn_${index}`);
+    if (ultraBtn) {
+      ultraBtn.classList.toggle('ultra-on', Boolean(tab.ultraLight));
+      ultraBtn.textContent = tab.ultraLight ? 'Siêu nhẹ: ON' : 'Siêu nhẹ';
+    }
+    const card = webviewGrid.querySelector(`.tab-card[data-index="${index}"]`);
+    if (card) {
+      card.classList.toggle('is-ultra-light', Boolean(tab.ultraLight));
+    }
+    const overlay = document.getElementById(`ultraOverlay_${index}`);
+    if (overlay) {
+      overlay.classList.toggle('hidden', !tab.ultraLight);
+    }
+    const wv = webviewMap.get(index);
+    if (wv) {
+      try {
+        wv.setAudioMuted(Boolean(tab.ultraLight));
+      } catch (_) {}
+    }
+    if (tab.ultraLight) {
+      renderUltraOverlay(index, telemetryMap.get(index));
     }
   }
 
@@ -280,6 +350,7 @@
       autoLogin: tab.autoLogin,
       fpsLimit: config.fpsLimit,
       viewMode: config.viewMode,
+      ultraLight: Boolean(tab.ultraLight),
       autopilot: tab.autopilot
     };
     try {
@@ -328,6 +399,54 @@
       title.textContent = `Tab ${index + 1} — ${tabLabel}`;
       stats.textContent = tel.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : tel.phase;
     }
+
+    if (config.tabs[index]?.ultraLight) {
+      renderUltraOverlay(index, tel);
+    }
+  }
+
+  function renderUltraOverlay(index, tel) {
+    const overlay = document.getElementById(`ultraOverlay_${index}`);
+    const tab = config.tabs[index];
+    if (!overlay || !tab || !tab.ultraLight) return;
+
+    const autoOn = Boolean(tab.autopilot?.enabled);
+    const tabLabel = tab.label || `Tab ${index + 1}`;
+    const heroLine = tel?.inGame
+      ? `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`
+      : `Tab ${index + 1} — ${tabLabel}`;
+    const subLine = tel?.inGame
+      ? `${tel.stage || tel.mode || 'Đang hoạt động'}`
+      : (tel?.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : (tel?.phase || 'Đang kết nối...'));
+
+    const hpMp = tel?.hp || tel?.mp ? `${tel.hp || '?'} / ${tel.mp || '?'}` : '—';
+    const dtVal = tel?.dtToday !== null && tel?.dtToday !== undefined ? `${tel.dtToday}/200` : '—';
+    const knbVal = tel?.knb !== '' && tel?.knb !== null && tel?.knb !== undefined ? String(tel.knb) : '—';
+    const goldVal = tel?.gold || '—';
+    const pdVal = tel?.phucDuyen !== null && tel?.phucDuyen !== undefined ? String(tel.phucDuyen) : '—';
+    const invVal = tel?.invCount !== null && tel?.invCount !== undefined ? `${tel.invCount} món` : '—';
+    const actionMsg = tel?.loginBlockedReason
+      ? `Lỗi: ${tel.loginBlockedReason}`
+      : (tel?.lastActionText || 'Đang chạy ngầm ở chế độ Siêu nhẹ');
+
+    overlay.innerHTML = `
+      <div class="ultra-card">
+        <div class="ultra-head">
+          <span class="ultra-badge">⚡ SIÊU NHẸ • TAB ${index + 1}</span>
+          <span class="ultra-auto-tag ${autoOn ? 'on' : ''}">${autoOn ? 'AUTO: BẬT' : 'AUTO: TẮT'}</span>
+        </div>
+        <div class="ultra-hero">${escapeHtml(heroLine)}</div>
+        <div class="ultra-sub">${escapeHtml(subLine)}</div>
+        <div class="ultra-grid">
+          <div class="ultra-stat"><span>Sinh / Nội lực</span><strong>${escapeHtml(hpMp)}</strong></div>
+          <div class="ultra-stat"><span>Dã Tẩu hôm nay</span><strong>${escapeHtml(dtVal)}</strong></div>
+          <div class="ultra-stat"><span>KNB / Phúc Duyên</span><strong>${escapeHtml(knbVal)} / ${escapeHtml(pdVal)}</strong></div>
+          <div class="ultra-stat"><span>Bạc / Hành trang</span><strong>${escapeHtml(goldVal)} • ${escapeHtml(invVal)}</strong></div>
+        </div>
+        <div class="ultra-action-line ${tel?.loginBlockedReason ? 'error' : ''}">${escapeHtml(actionMsg)}</div>
+        <button type="button" class="btn-jade ultra-exit-btn" data-exit-ultra="1">Tắt Siêu nhẹ (Xem Game)</button>
+      </div>
+    `;
   }
 
   // ==================== ACCOUNTS MODAL (JSON + SLOT 1-3) ====================
@@ -400,8 +519,10 @@
 
   // ==================== AUTOPILOT MODAL ====================
   function loadAutoFormForTab(index) {
-    const ap = config.tabs[index].autopilot;
+    const tab = config.tabs[index];
+    const ap = tab.autopilot;
     apEnabled.checked = Boolean(ap.enabled);
+    apUltraLight.checked = Boolean(tab.ultraLight);
     apStealth.checked = ap.stealthMode !== false;
     apEnsureCombat.checked = ap.ensureAutoCombat !== false;
     apAutoSell.checked = Boolean(ap.autoSellTown);
@@ -462,7 +583,20 @@
     });
 
     viewModeSelect.addEventListener('change', async () => {
-      config.viewMode = viewModeSelect.value;
+      const val = viewModeSelect.value;
+      if (val === 'ultra-light') {
+        config.tabs.forEach((t) => {
+          t.ultraLight = true;
+        });
+      } else {
+        config.viewMode = val;
+        config.tabs.forEach((t) => {
+          t.ultraLight = false;
+        });
+      }
+      for (let i = 0; i < config.tabCount; i++) {
+        refreshTabHeaderStatic(i);
+      }
       await persistAndPushAll();
     });
 
@@ -472,6 +606,7 @@
       for (let i = 0; i < config.tabCount; i++) {
         config.tabs[i].autopilot.enabled = nextState;
         refreshTabHeaderStatic(i);
+        renderUltraOverlay(i, telemetryMap.get(i));
       }
       await persistAndPushAll();
     });
@@ -479,8 +614,7 @@
     document.getElementById('openAccountsBtn').addEventListener('click', openAccountsModal);
     document.getElementById('openAutoConfigBtn').addEventListener('click', () => {
       populateStaticDropdowns();
-      const idx = Number(apTabSelect.value) || 0;
-      loadAutoFormForTab(idx);
+      loadAutoFormForTab(activeAutoModalTab);
       autoModal.classList.remove('hidden');
     });
     document.getElementById('openUpdateBtn').addEventListener('click', () => {
@@ -533,30 +667,33 @@
       openAccountsModal();
     });
 
-    apTabSelect.addEventListener('change', () => {
-      loadAutoFormForTab(Number(apTabSelect.value) || 0);
-    });
-
     document.getElementById('saveSingleAutoBtn').addEventListener('click', async () => {
-      const idx = Number(apTabSelect.value) || 0;
+      const idx = activeAutoModalTab;
+      config.tabs[idx].ultraLight = apUltraLight.checked;
       config.tabs[idx].autopilot = {
         ...config.tabs[idx].autopilot,
         ...collectAutoForm()
       };
       refreshTabHeaderStatic(idx);
+      syncTopbarFromConfig();
+      renderAutoTabStrip();
       await persistAndPushAll();
       autoModal.classList.add('hidden');
     });
 
     document.getElementById('applyAllTabsAutoBtn').addEventListener('click', async () => {
       const common = collectAutoForm();
+      const ultraAll = apUltraLight.checked;
       for (let i = 0; i < 8; i++) {
+        config.tabs[i].ultraLight = ultraAll;
         config.tabs[i].autopilot = {
           ...config.tabs[i].autopilot,
           ...common
         };
         refreshTabHeaderStatic(i);
       }
+      syncTopbarFromConfig();
+      renderAutoTabStrip();
       await persistAndPushAll();
       autoModal.classList.add('hidden');
     });

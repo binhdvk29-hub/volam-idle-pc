@@ -15,6 +15,7 @@
       autoLogin: false,
       fpsLimit: 30,
       viewMode: 'normal',
+      ultraLight: false,
       autopilot: {
         enabled: false,
         stealthMode: true,
@@ -51,24 +52,70 @@
     lastError: ''
   };
 
-  // ==================== FPS LIMITER (30 / 60) ====================
+  // ==================== FPS LIMITER (30 / 60 & SIÊU NHẸ ~1.5 FPS) ====================
   const nativeRAF = window.requestAnimationFrame.bind(window);
+  const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
   let lastFrameTime = 0;
+  let virtualRafId = 1;
+  const pendingRafMap = new Map();
+
   window.requestAnimationFrame = function (cb) {
-    const limit = Number(state.config.fpsLimit) || 60;
+    const limit = state.config.ultraLight ? 1.5 : (Number(state.config.fpsLimit) || 60);
     if (limit >= 60) {
       return nativeRAF(cb);
     }
     const minInterval = 1000 / limit;
-    return nativeRAF(function (ts) {
-      if (ts - lastFrameTime >= minInterval - 1.5) {
-        lastFrameTime = ts;
+    const now = performance.now();
+    const elapsed = now - lastFrameTime;
+
+    if (elapsed >= minInterval - 1.5) {
+      lastFrameTime = now;
+      return nativeRAF(cb);
+    }
+
+    const vid = virtualRafId++;
+    const waitMs = Math.max(12, minInterval - elapsed);
+    const timer = setTimeout(() => {
+      if (!pendingRafMap.has(vid)) return;
+      pendingRafMap.delete(vid);
+      const nativeId = nativeRAF((ts) => {
+        lastFrameTime = performance.now();
         cb(ts);
-      } else {
-        setTimeout(() => nativeRAF(cb), Math.max(1, minInterval - (ts - lastFrameTime)));
-      }
-    });
+      });
+      pendingRafMap.set(-vid, nativeId);
+    }, waitMs);
+    pendingRafMap.set(vid, timer);
+    return vid;
   };
+
+  window.cancelAnimationFrame = function (id) {
+    if (pendingRafMap.has(id)) {
+      clearTimeout(pendingRafMap.get(id));
+      pendingRafMap.delete(id);
+      return;
+    }
+    if (pendingRafMap.has(-id)) {
+      nativeCancelRAF(pendingRafMap.get(-id));
+      pendingRafMap.delete(-id);
+      return;
+    }
+    nativeCancelRAF(id);
+  };
+
+  // ==================== CANVAS DRAW SKIP (SIÊU NHẸ) ====================
+  if (window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype) {
+    const proto = window.CanvasRenderingContext2D.prototype;
+    ['drawImage', 'fillRect', 'strokeRect', 'fillText', 'strokeText', 'fill', 'stroke'].forEach((method) => {
+      const orig = proto[method];
+      if (typeof orig !== 'function') return;
+      proto[method] = function (...args) {
+        if (state.config.ultraLight && this?.canvas?.isConnected) {
+          return;
+        }
+        return orig.apply(this, args);
+      };
+    });
+  }
 
   // ==================== VIEW MODE CSS ====================
   function applyViewMode(mode) {
@@ -96,6 +143,8 @@
           transition: none !important;
           text-shadow: none !important;
           box-shadow: none !important;
+          backdrop-filter: none !important;
+          filter: none !important;
         }
       `;
     } else {
@@ -717,7 +766,8 @@
           ...(nextCfg.autopilot || {})
         }
       };
-      applyViewMode(state.config.viewMode || 'normal');
+      const effectiveMode = state.config.ultraLight ? 'ultra-light' : (state.config.viewMode || 'normal');
+      applyViewMode(effectiveMode);
       if (state.config.autopilot.enabled) {
         // Reset mốc map để áp dụng map mới ngay khi người dùng đổi cấu hình
         state.lastMapCheckAt = 0;

@@ -42,6 +42,7 @@ function loadConfig() {
         index: i,
         id: `tab_${i}`,
         characterSlot: [0, 1, 2].includes(Number(saved.characterSlot)) ? Number(saved.characterSlot) : 0,
+        ultraLight: Boolean(saved.ultraLight),
         autopilot: {
           ...def.autopilot,
           ...(saved.autopilot || {})

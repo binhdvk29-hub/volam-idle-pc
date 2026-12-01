@@ -1,6 +1,6 @@
 {
   "name": "volam-idle-pc",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Võ Lâm Idle Manager (PC Windows) - Quản lý đa tài khoản & AutoPilot v622 cho volam-idle.duckdns.org",
   "main": "src/main/main.js",
   "author": "binhdvk29-hub",
@@ -42,7 +42,7 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "VoLamIdleManager-${version}-${arch}-${target}.${ext}"
+      "artifactName": "VoLamIdleManager-${version}-${arch}-Setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -58,7 +58,8 @@
       {
         "provider": "github",
         "owner": "binhdvk29-hub",
-        "repo": "volam-idle-pc"
+        "repo": "volam-idle-pc",
+        "releaseType": "release"
       }
     ]
   }

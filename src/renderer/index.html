@@ -47,14 +47,14 @@
         <option value="normal">Hiển thị: Đầy đủ</option>
         <option value="compact">Hiển thị: Gọn</option>
         <option value="hide-map">Hiển thị: Ẩn bản đồ</option>
-        <option value="ultra-light">Hiển thị: Siêu nhẹ</option>
+        <option value="ultra-light">Hiển thị: Siêu nhẹ (Tất cả)</option>
       </select>
     </div>
 
     <div class="toolbar-actions">
       <button id="toggleAllAutoBtn" class="btn-gold">Auto Tất Cả: TẮT</button>
       <button id="openAccountsBtn" class="btn-jade">Tài Khoản (JSON)</button>
-      <button id="openAutoConfigBtn" class="btn-jade">AutoPilot v622</button>
+      <button id="openAutoConfigBtn" class="btn-jade">Tuỳ Chọn</button>
       <button id="openUpdateBtn" class="btn-subtle">Cập Nhật</button>
     </div>
   </header>
@@ -85,22 +85,23 @@
     </div>
   </div>
 
-  <!-- MODAL KÍNH MỜ: CẤU HÌNH AUTOPILOT v622 -->
+  <!-- MODAL KÍNH MỜ: TUỲ CHỌN -->
   <div id="autoModal" class="modal-backdrop hidden">
     <div class="glass-dialog dialog-medium">
       <div class="dialog-header">
-        <h2>Cấu Hình AutoPilot v622 (Stealth Mode)</h2>
+        <h2>Tuỳ Chọn</h2>
         <button class="btn-close" data-close="autoModal">✕</button>
       </div>
       <div class="dialog-body scroll-area">
-        <div class="form-row">
-          <label>Chọn Tab cấu hình</label>
-          <select id="apTabSelect"></select>
+        <div class="ap-tab-picker">
+          <span class="ap-tab-picker-label">Chọn Tab cấu hình</span>
+          <div id="apTabStrip" class="ap-tab-strip"></div>
         </div>
 
         <div class="section-title">Chế độ Chạy ẩn &amp; Bảo vệ màn hình</div>
         <div class="checkbox-grid">
           <label class="chk"><input type="checkbox" id="apEnabled" /> Bật AutoPilot cho tab này</label>
+          <label class="chk"><input type="checkbox" id="apUltraLight" /> Chế độ Siêu nhẹ (tiết kiệm CPU/GPU)</label>
           <label class="chk"><input type="checkbox" id="apStealth" /> Stealth Mode (ẩn modal khi auto bấm)</label>
           <label class="chk"><input type="checkbox" id="apEnsureCombat" /> Luôn giữ chiến đấu Auto (#ctrlBtn)</label>
           <label class="chk"><input type="checkbox" id="apAutoSell" /> Tự bán đồ không khớp lọc (#bSellTown)</label>
@@ -128,12 +129,12 @@
         </div>
 
         <div class="form-row">
-          <label>Bản đồ Luyện công (39 map v622)</label>
+          <label>Bản đồ Luyện công</label>
           <select id="apFarmMap"></select>
         </div>
 
         <div class="form-row">
-          <label>Kỹ năng đánh chính 90 / 150 (tự nhận diện MELEE / RANGED)</label>
+          <label>Kỹ năng đánh chính</label>
           <select id="apMainSkill"></select>
         </div>
 
