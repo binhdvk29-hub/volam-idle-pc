@@ -280,6 +280,54 @@ window.__VLM_GAME_BUFFS__ = {
     });
     if (!item) return { ok: false, reason: "empty" };
     return { ok: !!c6(item) };
+  },
+  buyAndUseFromKtc: async function (itemKey, reqQty) {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    if (window.__vlmKtcBuyBusy) return { ok: false, reason: "busy" };
+    if (typeof J0 === "undefined" || typeof u6 !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    const entry = J0.find(function (x) {
+      return x && x.k === itemKey;
+    });
+    if (!entry) return { ok: false, reason: "not_found" };
+    const inShop = typeof e5 !== "undefined" && Array.isArray(e5)
+      ? e5.some(function (cat) {
+          return Array.isArray(cat[1]) && cat[1].includes(itemKey);
+        })
+      : false;
+    if (entry.hide || !inShop || !(entry.knb > 0 || entry.gold > 0)) {
+      return { ok: false, reason: "not_in_ktc" };
+    }
+    if (typeof es === "function" && !es(entry)) {
+      return { ok: false, reason: "restricted" };
+    }
+    const want = Math.max(1, Math.min(100, Math.floor(Number(reqQty) || 1)));
+    const affordable = entry.knb
+      ? Math.floor((o.knb || 0) / entry.knb)
+      : Math.floor((o.gold || 0) / entry.gold);
+    const actualQty = Math.min(want, affordable);
+    if (actualQty <= 0) {
+      return { ok: false, reason: "not_enough_currency" };
+    }
+    if (typeof ie === "function" && !ie(entry, actualQty)) {
+      return { ok: false, reason: "cannot_buy" };
+    }
+    window.__vlmKtcBuyBusy = true;
+    try {
+      const bought = entry.knb && typeof AB === "function"
+        ? await AB(entry.knb * actualQty, function () {
+            return u6(itemKey, actualQty, true);
+          }, "KTC " + itemKey)
+        : u6(itemKey, actualQty, true);
+      return { ok: Boolean(bought && bought > 0), bought: bought || 0 };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    } finally {
+      window.__vlmKtcBuyBusy = false;
+    }
   }
 };
 `;

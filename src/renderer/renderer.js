@@ -42,6 +42,12 @@
   const apAutoTtsp = document.getElementById('apAutoTtsp');
   const apAutoTt = document.getElementById('apAutoTt');
   const apAutoQht = document.getElementById('apAutoQht');
+  const apAutoBuyTtsp = document.getElementById('apAutoBuyTtsp');
+  const apAutoBuyTt = document.getElementById('apAutoBuyTt');
+  const apAutoBuyQht = document.getElementById('apAutoBuyQht');
+  const apBuyQtyTtsp = document.getElementById('apBuyQtyTtsp');
+  const apBuyQtyTt = document.getElementById('apBuyQtyTt');
+  const apBuyQtyQht = document.getElementById('apBuyQtyQht');
   const apDailyGifts = document.getElementById('apDailyGifts');
   const apQuest = document.getElementById('apQuest');
   const apDungeon = document.getElementById('apDungeon');
@@ -676,6 +682,12 @@
     apAutoTtsp.checked = Boolean(ap.autoUseTtsp);
     apAutoTt.checked = Boolean(ap.autoUseTt);
     apAutoQht.checked = Boolean(ap.autoUseQht);
+    apAutoBuyTtsp.checked = Boolean(ap.autoBuyTtsp);
+    apAutoBuyTt.checked = Boolean(ap.autoBuyTt);
+    apAutoBuyQht.checked = Boolean(ap.autoBuyQht);
+    apBuyQtyTtsp.value = String(Math.min(100, Math.max(1, Number(ap.buyQtyTtsp) || 1)));
+    apBuyQtyTt.value = String(Math.min(100, Math.max(1, Number(ap.buyQtyTt) || 1)));
+    apBuyQtyQht.value = String(Math.min(100, Math.max(1, Number(ap.buyQtyQht) || 1)));
     apDailyGifts.checked = ap.doDailyGifts !== false;
     apQuest.checked = ap.doQuestHelper !== false;
     apDungeon.checked = ap.doDungeon !== false;
@@ -689,6 +701,7 @@
 
   function collectAutoForm() {
     const [z, a] = (apFarmMap.value || '0:0').split(':').map(Number);
+    const clampQty = (el) => Math.min(100, Math.max(1, Math.floor(Number(el.value) || 1)));
     return {
       enabled: apEnabled.checked,
       stealthMode: apStealth.checked,
@@ -697,9 +710,15 @@
       antiLagCorner: apAntiLagCorner.checked,
       antiLagDelaySec: Math.min(60, Math.max(5, Number(apAntiLagDelaySec.value) || 12)),
       autoCloseIdleSec: Math.max(0, Number(apIdleSec.value) || 12),
-      autoUseTtsp: apAutoTtsp.checked,
-      autoUseTt: apAutoTt.checked,
-      autoUseQht: apAutoQht.checked,
+      autoUseTtsp: apAutoTtsp.checked || apAutoBuyTtsp.checked,
+      autoUseTt: apAutoTt.checked || apAutoBuyTt.checked,
+      autoUseQht: apAutoQht.checked || apAutoBuyQht.checked,
+      autoBuyTtsp: apAutoBuyTtsp.checked,
+      autoBuyTt: apAutoBuyTt.checked,
+      autoBuyQht: apAutoBuyQht.checked,
+      buyQtyTtsp: clampQty(apBuyQtyTtsp),
+      buyQtyTt: clampQty(apBuyQtyTt),
+      buyQtyQht: clampQty(apBuyQtyQht),
       doDailyGifts: apDailyGifts.checked,
       doQuestHelper: apQuest.checked,
       doDungeon: apDungeon.checked,

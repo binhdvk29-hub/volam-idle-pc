@@ -151,7 +151,13 @@
       antiLagDelaySec: 12,    // Số giây không có kill/EXP trước khi thoát góc lag
       autoUseTtsp: false,     // Tự dùng Tiên Thảo Lộ Đặc Biệt khi hết thời gian
       autoUseTt: false,       // Tự dùng Tiên Thảo Lộ khi hết thời gian
-      autoUseQht: false       // Tự dùng Quế Hoa Tửu khi hết thời gian
+      autoUseQht: false,      // Tự dùng Quế Hoa Tửu khi hết thời gian
+      autoBuyTtsp: false,     // Hết trong hành trang mới tự mua KTC (nếu game mở bán)
+      autoBuyTt: false,       // Hết trong hành trang mới tự mua Tiên Thảo Lộ ở KTC
+      autoBuyQht: false,      // Hết trong hành trang mới tự mua KTC (nếu game mở bán)
+      buyQtyTtsp: 1,          // Số lượng mua mỗi lần tại KTC (1..100)
+      buyQtyTt: 1,            // Số lượng mua mỗi lần tại KTC (1..100)
+      buyQtyQht: 1            // Số lượng mua mỗi lần tại KTC (1..100)
     };
   }
 

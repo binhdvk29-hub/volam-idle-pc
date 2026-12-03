@@ -38,11 +38,18 @@
         antiLagDelaySec: 12,
         autoUseTtsp: false,
         autoUseTt: false,
-        autoUseQht: false
+        autoUseQht: false,
+        autoBuyTtsp: false,
+        autoBuyTt: false,
+        autoBuyQht: false,
+        buyQtyTtsp: 1,
+        buyQtyTt: 1,
+        buyQtyQht: 1
       }
     },
     // Trạng thái nội bộ
     busy: false,
+    buffBusy: false,
     antiLagRunning: false,
     antiLagStuckSince: 0,
     antiLagLastKills: null,
@@ -50,6 +57,7 @@
     antiLagLastStage: '',
     antiLagPatternIdx: 0,
     lastBuffUseAt: { ttsp: 0, tt: 0, qht: 0 },
+    lastBuffBuyAt: { ttsp: 0, tt: 0, qht: 0 },
     lastHumanAt: Date.now(),
     loadingLastCount: '',
     loadingStuckSince: 0,
@@ -979,10 +987,11 @@
     }
   }
 
-  // ==================== TỰ DÙNG TIÊN THẢO LỘ / ĐẶC BIỆT / QUẾ HOA TỬU ====================
-  function checkAutoUseBuffs() {
+  // ==================== TỰ DÙNG & TỰ MUA KTC TIÊN THẢO LỘ / ĐẶC BIỆT / QUẾ HOA TỬU ====================
+  async function checkAutoUseBuffs() {
     const ap = state.config.autopilot;
-    if (!ap.autoUseTtsp && !ap.autoUseTt && !ap.autoUseQht) return;
+    const anyActive = ap.autoUseTtsp || ap.autoUseTt || ap.autoUseQht || ap.autoBuyTtsp || ap.autoBuyTt || ap.autoBuyQht;
+    if (!anyActive || state.buffBusy) return;
     if (!isInGame()) return;
     const bridge = window.__VLM_GAME_BUFFS__;
     if (!bridge || typeof bridge.getState !== 'function' || typeof bridge.useBuffBottle !== 'function') return;
@@ -992,22 +1001,64 @@
 
     const now = Date.now();
     const specs = [
-      { enabled: ap.autoUseTtsp, itemKey: 'ttsp', rem: st.tt2Rem, count: st.ttspCount, label: 'Tiên Thảo Lộ Đặc Biệt' },
-      { enabled: ap.autoUseTt, itemKey: 'tt', rem: st.ttRem, count: st.ttCount, label: 'Tiên Thảo Lộ' },
-      { enabled: ap.autoUseQht, itemKey: 'qht', rem: st.luckRem, count: st.qhtCount, label: 'Quế Hoa Tửu' }
+      {
+        enabled: ap.autoUseTtsp || ap.autoBuyTtsp,
+        autoBuy: Boolean(ap.autoBuyTtsp),
+        buyQty: Math.min(100, Math.max(1, Math.floor(Number(ap.buyQtyTtsp) || 1))),
+        itemKey: 'ttsp',
+        rem: st.tt2Rem,
+        count: st.ttspCount,
+        label: 'Tiên Thảo Lộ Đặc Biệt'
+      },
+      {
+        enabled: ap.autoUseTt || ap.autoBuyTt,
+        autoBuy: Boolean(ap.autoBuyTt),
+        buyQty: Math.min(100, Math.max(1, Math.floor(Number(ap.buyQtyTt) || 1))),
+        itemKey: 'tt',
+        rem: st.ttRem,
+        count: st.ttCount,
+        label: 'Tiên Thảo Lộ'
+      },
+      {
+        enabled: ap.autoUseQht || ap.autoBuyQht,
+        autoBuy: Boolean(ap.autoBuyQht),
+        buyQty: Math.min(100, Math.max(1, Math.floor(Number(ap.buyQtyQht) || 1))),
+        itemKey: 'qht',
+        rem: st.luckRem,
+        count: st.qhtCount,
+        label: 'Quế Hoa Tửu'
+      }
     ];
 
-    for (const s of specs) {
-      if (!s.enabled) continue;
-      if (s.rem > 0 || s.count <= 0) continue;
-      if (now - (state.lastBuffUseAt[s.itemKey] || 0) < 6000) continue;
+    state.buffBusy = true;
+    try {
+      for (const s of specs) {
+        if (!s.enabled || s.rem > 0) continue;
 
-      state.lastBuffUseAt[s.itemKey] = now;
-      const res = bridge.useBuffBottle(s.itemKey);
-      if (res && res.ok) {
-        setAction(`Tự dùng 1 ${s.label}`);
+        // Ưu tiên 1: Dùng bình sẵn có trong Hành trang trước
+        if (s.count > 0) {
+          if (now - (state.lastBuffUseAt[s.itemKey] || 0) < 6000) continue;
+          state.lastBuffUseAt[s.itemKey] = now;
+          const res = bridge.useBuffBottle(s.itemKey);
+          if (res && res.ok) {
+            setAction(`Tự dùng 1 ${s.label}`);
+          }
+          return;
+        }
+
+        // Ưu tiên 2: Hành trang hết (0 bình) -> mới tự mua trong Kỳ Trân Các
+        if (s.autoBuy && typeof bridge.buyAndUseFromKtc === 'function') {
+          if (now - (state.lastBuffBuyAt[s.itemKey] || 0) < 15000) continue;
+          state.lastBuffBuyAt[s.itemKey] = now;
+          const buyRes = await bridge.buyAndUseFromKtc(s.itemKey, s.buyQty);
+          if (buyRes && buyRes.ok) {
+            setAction(`KTC: mua & dùng ${buyRes.bought} ${s.label}`);
+            return;
+          }
+        }
       }
-      return;
+    } finally {
+      state.buffBusy = false;
     }
   }
 
@@ -1026,7 +1077,7 @@
     checkAntiLagCorner();
 
     // 4. Tự động kiểm tra thời gian & uống Tiên Thảo Lộ / ĐB / Quế Hoa Tửu nếu hết
-    checkAutoUseBuffs();
+    checkAutoUseBuffs().catch(() => {});
 
     // 5. Chạy 1 nhịp AutoPilot v622
     runAutoPilotTick();

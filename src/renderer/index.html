@@ -134,11 +134,26 @@
           </div>
         </div>
 
-        <div class="section-title">Tự động dùng thuốc tăng ích (trong Hành trang)</div>
-        <div class="checkbox-grid">
-          <label class="chk"><input type="checkbox" id="apAutoTtsp" /> Tự dùng Tiên Thảo Lộ Đặc Biệt (8h)</label>
-          <label class="chk"><input type="checkbox" id="apAutoTt" /> Tự dùng Tiên Thảo Lộ (60p)</label>
-          <label class="chk"><input type="checkbox" id="apAutoQht" /> Tự dùng Quế Hoa Tửu (60p)</label>
+        <div class="section-title">Tự động dùng &amp; Mua thuốc tăng ích (Hành trang → Kỳ Trân Các)</div>
+        <div class="buff-cfg-list">
+          <div class="buff-cfg-row">
+            <label class="chk"><input type="checkbox" id="apAutoTtsp" /> Tự dùng Tiên Thảo Lộ Đặc Biệt (8h)</label>
+            <label class="chk"><input type="checkbox" id="apAutoBuyTtsp" /> Hết túi tự mua KTC</label>
+            <label class="buff-cfg-qty">SL mua <input type="number" id="apBuyQtyTtsp" min="1" max="100" value="1" /></label>
+          </div>
+          <div class="buff-cfg-row">
+            <label class="chk"><input type="checkbox" id="apAutoTt" /> Tự dùng Tiên Thảo Lộ (60p)</label>
+            <label class="chk"><input type="checkbox" id="apAutoBuyTt" /> Hết túi tự mua KTC</label>
+            <label class="buff-cfg-qty">SL mua <input type="number" id="apBuyQtyTt" min="1" max="100" value="1" /></label>
+          </div>
+          <div class="buff-cfg-row">
+            <label class="chk"><input type="checkbox" id="apAutoQht" /> Tự dùng Quế Hoa Tửu (60p)</label>
+            <label class="chk"><input type="checkbox" id="apAutoBuyQht" /> Hết túi tự mua KTC</label>
+            <label class="buff-cfg-qty">SL mua <input type="number" id="apBuyQtyQht" min="1" max="100" value="1" /></label>
+          </div>
+        </div>
+        <div class="buff-cfg-hint">
+          Ưu tiên dùng bình có sẵn trong Hành trang trước; chỉ khi Hành trang hết (0 bình) mới tự mua theo SL đã chọn ở Kỳ Trân Các (bản v622 hiện mở bán Tiên Thảo Lộ 20 KNB; TTL Đặc Biệt &amp; Quế Hoa Tửu chỉ mua được nếu máy chủ mở bán trong KTC).
         </div>
 
         <div class="section-title">Thứ tự Hoạt động ngày (Chuẩn v622)</div>
