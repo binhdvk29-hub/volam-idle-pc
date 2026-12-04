@@ -1,6 +1,6 @@
 # Võ Lâm Idle Manager (PC Windows `.exe`)
 
-Ứng dụng Desktop Windows độc lập bằng **Electron** để quản lý đa tài khoản (1–8 tab) và chạy **AutoPilot v622** cho webgame `https://volam-idle.duckdns.org/`.
+Ứng dụng Desktop Windows độc lập bằng **Electron** để quản lý đa tài khoản (1–8 tab) và chạy **AutoPilot v622** cho webgame `https://volamidle.vn/`.
 
 ## Tính năng chính
 - **Cách ly phiên hoàn toàn**: mỗi tab chạy trên `<webview partition="persist:tab_0">` → `persist:tab_7`, tách biệt Cookie `volam_session` (`HttpOnly`) và `localStorage`, loại bỏ lỗi `409 Database đã thay đổi`.

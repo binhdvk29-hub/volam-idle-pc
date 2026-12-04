@@ -1,5 +1,5 @@
 // AutoPilot v622 + Stealth Mode + Auto Login + Direct localStorage Telemetry
-// Dành riêng cho https://volam-idle.duckdns.org/ (bản v622 — không dùng #vlmAuto)
+// Dành riêng cho https://volamidle.vn/ (bản v622 — không dùng #vlmAuto)
 (function () {
   if (window.__VLM_PC_BRIDGE__) return;
 

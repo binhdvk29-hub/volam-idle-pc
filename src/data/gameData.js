@@ -1,4 +1,4 @@
-// Dữ liệu chuẩn trích xuất từ webgame https://volam-idle.duckdns.org/ (v622)
+// Dữ liệu chuẩn trích xuất từ webgame https://volamidle.vn/ (v622)
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -6,7 +6,7 @@
     root.VLM_GAME_DATA = factory();
   }
 }(typeof self !== 'undefined' ? self : this, function () {
-  const GAME_URL = 'https://volam-idle.duckdns.org/';
+  const GAME_URL = 'https://volamidle.vn/';
 
   // Toàn bộ 39 Bản đồ Luyện công (zoneIndex, altIndex)
   const FARM_MAPS = [

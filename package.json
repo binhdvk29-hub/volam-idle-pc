@@ -1,7 +1,7 @@
 {
   "name": "volam-idle-pc",
-  "version": "1.0.8",
-  "description": "Võ Lâm Idle Manager (PC Windows) - Quản lý đa tài khoản & AutoPilot v622 cho volam-idle.duckdns.org",
+  "version": "1.0.9",
+  "description": "Võ Lâm Idle Manager (PC Windows) - Quản lý đa tài khoản & AutoPilot v622 cho volamidle.vn",
   "main": "src/main/main.js",
   "author": "binhdvk29-hub",
   "license": "MIT",
