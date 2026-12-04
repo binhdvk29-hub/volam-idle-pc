@@ -157,6 +157,33 @@ select:focus, input:focus {
   font-weight: 600;
 }
 
+.power-all-group {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.btn-power-all {
+  border: none;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: filter 0.14s ease;
+}
+
+.btn-power-all:hover {
+  filter: brightness(1.12);
+}
+
+.btn-power-all.on {
+  background: linear-gradient(180deg, #16A34A, #15803D);
+}
+
+.btn-power-all.off {
+  background: linear-gradient(180deg, #DC2626, #991B1B);
+  border-left: 1px solid rgba(255, 255, 255, 0.18);
+}
+
 button {
   font-family: inherit;
   cursor: pointer;
@@ -407,6 +434,11 @@ button {
   background: var(--danger-red);
 }
 
+.status-dot.stopped {
+  background: #64748B;
+  box-shadow: none;
+}
+
 .tab-title {
   color: var(--gold-bright);
   font-weight: 700;
@@ -486,6 +518,41 @@ button {
   background: rgba(212, 175, 94, 0.16);
 }
 
+.tab-power-group {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(18, 26, 22, 0.92);
+}
+
+.tab-power-group .btn-tab-power {
+  border: none;
+  border-radius: 0;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.tab-power-group .btn-tab-power.on:hover,
+.tab-power-group .btn-tab-power.on.active {
+  background: rgba(22, 163, 74, 0.85);
+  color: #ECFDF5;
+}
+
+.tab-power-group .btn-tab-power.off {
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.tab-power-group .btn-tab-power.off:hover,
+.tab-power-group .btn-tab-power.off.active {
+  background: rgba(185, 28, 28, 0.85);
+  color: #FEE2E2;
+}
+
 .webview-wrap {
   flex: 1;
   position: relative;
@@ -500,9 +567,53 @@ button {
   display: inline-flex;
 }
 
-.tab-card.is-ultra-light .webview-wrap webview {
+.tab-card.is-ultra-light .webview-wrap webview,
+.tab-card.is-stopped .webview-wrap webview {
   opacity: 0;
   pointer-events: none;
+}
+
+.tab-card.is-stopped .ultra-overlay {
+  display: none !important;
+}
+
+.tab-stopped-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background:
+    radial-gradient(360px 220px at 22% 18%, rgba(243, 156, 123, 0.10), transparent 65%),
+    linear-gradient(155deg, #111619 0%, #0A0D10 100%);
+}
+
+.tab-stopped-card {
+  width: 100%;
+  max-width: 310px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.tab-stopped-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
+.tab-stopped-sub {
+  font-size: 11.5px;
+  color: var(--text-dim);
 }
 
 .ultra-overlay {

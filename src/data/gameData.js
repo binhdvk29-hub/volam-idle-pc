@@ -169,7 +169,6 @@
       username: '',
       password: '',
       characterSlot: 0, // 0, 1, 2 (tương ứng Ô nhân vật 1, 2, 3)
-      autoLogin: false,
       ultraLight: false,
       zoomPercent: 100,
       autopilot: createDefaultAutopilotConfig()

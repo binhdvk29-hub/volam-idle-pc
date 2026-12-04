@@ -38,6 +38,11 @@
         <button data-layout="grid-4col" class="seg-btn">4 Cột</button>
       </div>
 
+      <div class="seg-group power-all-group" title="Bật hoặc Tắt tất cả các tab đang chọn">
+        <button id="startAllTabsBtn" class="btn-power-all on" title="Mở &amp; đăng nhập tất cả các tab">▶ Bật tất cả</button>
+        <button id="stopAllTabsBtn" class="btn-power-all off" title="Tắt &amp; giải phóng tất cả các tab">■ Tắt tất cả</button>
+      </div>
+
       <div class="seg-group" id="fpsGroup" title="Giới hạn khung hình">
         <button data-fps="30" class="seg-btn active">30 FPS</button>
         <button data-fps="60" class="seg-btn">60 FPS</button>
@@ -78,7 +83,7 @@
       <div class="dialog-toolbar">
         <button id="importJsonBtn" class="btn-gold">Nạp File JSON</button>
         <button id="exportJsonBtn" class="btn-jade">Lưu Ra File JSON</button>
-        <span class="hint-text">Mỗi tab dùng phiên cookie &amp; localStorage độc lập, không bị lỗi 409.</span>
+        <span class="hint-text">Chỉ lưu tài khoản mỗi tab (cách ly cookie/localStorage). Bật/Tắt &amp; đăng nhập chọn trực tiếp ở thanh công cụ bên ngoài.</span>
       </div>
       <div id="accountsTableWrap" class="dialog-body scroll-area"></div>
       <div class="dialog-footer">

@@ -10,6 +10,8 @@
   let activeAutoModalTab = 0;
   const webviewMap = new Map(); // tabIndex -> <webview>
   const telemetryMap = new Map(); // tabIndex -> last telemetry
+  const tabPowered = Array(8).fill(false); // Mặc định tắt (chờ Bật Tab / Bật tất cả bên ngoài)
+  const tabStartTimers = new Map();
 
   // DOM refs
   const tabCountSelect = document.getElementById('tabCountSelect');
@@ -187,6 +189,12 @@
     existingCards.forEach((card) => {
       const idx = Number(card.dataset.index);
       if (idx >= config.tabCount) {
+        if (tabStartTimers.has(idx)) {
+          clearTimeout(tabStartTimers.get(idx));
+          tabStartTimers.delete(idx);
+        }
+        tabPowered[idx] = false;
+        telemetryMap.delete(idx);
         webviewMap.delete(idx);
         card.remove();
       }
@@ -207,22 +215,27 @@
 
   function createTabCard(index) {
     const tab = config.tabs[index];
+    const powered = isTabPowered(index);
     const card = document.createElement('section');
-    card.className = 'tab-card';
+    card.className = `tab-card ${powered ? '' : 'is-stopped'}`;
     card.dataset.index = String(index);
 
     card.innerHTML = `
       <div class="tab-header">
         <div class="tab-meta">
-          <span class="status-dot" id="dot_${index}"></span>
+          <span class="status-dot ${powered ? '' : 'stopped'}" id="dot_${index}"></span>
           <span class="tab-title" id="title_${index}">Tab ${index + 1}</span>
-          <span class="tab-stats" id="stats_${index}">Đang kết nối...</span>
+          <span class="tab-stats" id="stats_${index}">${powered ? 'Đang kết nối...' : 'Đã tắt (Offline)'}</span>
         </div>
         <div class="tab-controls">
           <div class="zoom-pill" title="Thu phóng giao diện game tab này (%)">
             <button class="btn-mini btn-zoom-step" id="zoomDecBtn_${index}" title="Thu nhỏ (-5%)">−</button>
             <button class="btn-mini btn-zoom-val" id="zoomValBtn_${index}" title="Bấm để đặt lại 100%">${clampZoom(tab.zoomPercent)}%</button>
             <button class="btn-mini btn-zoom-step" id="zoomIncBtn_${index}" title="Phóng to (+5%)">+</button>
+          </div>
+          <div class="tab-power-group" title="Bật hoặc Tắt tab này">
+            <button class="btn-mini btn-tab-power on ${powered ? 'active' : ''}" id="powerOnBtn_${index}" title="Mở &amp; đăng nhập Tab ${index + 1}">Bật Tab</button>
+            <button class="btn-mini btn-tab-power off ${powered ? '' : 'active'}" id="powerOffBtn_${index}" title="Tắt &amp; giải phóng Tab ${index + 1}">Tắt Tab</button>
           </div>
           <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Auto tab này">Auto</button>
           <button class="btn-mini ${tab.ultraLight ? 'ultra-on' : ''}" id="ultraBtn_${index}" title="Bật/Tắt chế độ Siêu nhẹ cho tab này">Siêu nhẹ</button>
@@ -234,12 +247,19 @@
       <div class="webview-wrap">
         <webview
           id="wv_${index}"
-          src="${GAME_URL}"
+          src="${powered ? GAME_URL : 'about:blank'}"
           partition="persist:tab_${index}"
           preload="${escapeAttr(webviewPreloadUrl)}"
           allowpopups="false"
         ></webview>
         <div class="ultra-overlay ${tab.ultraLight ? '' : 'hidden'}" id="ultraOverlay_${index}"></div>
+        <div class="tab-stopped-overlay ${powered ? 'hidden' : ''}" id="stoppedOverlay_${index}">
+          <div class="tab-stopped-card">
+            <div class="tab-stopped-title" id="stoppedTitle_${index}">Tab ${index + 1} — ${escapeHtml(tab.label || 'Tài khoản ' + (index + 1))}</div>
+            <div class="tab-stopped-sub" id="stoppedSub_${index}">${tab.username ? 'Đã lưu tài khoản • Chờ Bật Tab để mở &amp; đăng nhập' : 'Tab đang tắt • Bấm Bật Tab để mở game'}</div>
+            <button type="button" class="btn-gold" data-power-on="1">▶ Bật Tab</button>
+          </div>
+        </div>
       </div>
     `;
 
@@ -247,6 +267,8 @@
     webviewMap.set(index, wv);
 
     wv.addEventListener('dom-ready', () => {
+      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
+      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
       try {
         wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight));
       } catch (_) {}
@@ -254,9 +276,23 @@
       injectIntoWebview(index);
     });
     wv.addEventListener('did-finish-load', () => {
+      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
+      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
       applyTabZoom(index);
       setTimeout(() => applyTabZoom(index), 150);
       injectIntoWebview(index);
+    });
+
+    card.querySelector(`#powerOnBtn_${index}`).addEventListener('click', () => {
+      setTabPower(index, true);
+    });
+    card.querySelector(`#powerOffBtn_${index}`).addEventListener('click', () => {
+      setTabPower(index, false);
+    });
+    card.querySelector(`#stoppedOverlay_${index}`).addEventListener('click', (e) => {
+      if (e.target.closest('[data-power-on]')) {
+        setTabPower(index, true);
+      }
     });
 
     card.querySelector(`#zoomDecBtn_${index}`).addEventListener('click', () => {
@@ -287,11 +323,13 @@
     });
 
     card.querySelector(`#sellBtn_${index}`).addEventListener('click', () => {
+      if (!isTabPowered(index)) return;
       wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.triggerQuickAction("sell")').catch(() => {});
     });
 
     card.querySelector(`#reloadBtn_${index}`).addEventListener('click', () => {
-      wv.reload();
+      if (!isTabPowered(index)) setTabPower(index, true);
+      else wv.reload();
     });
 
     card.querySelector(`#focusBtn_${index}`).addEventListener('click', async () => {
@@ -309,16 +347,93 @@
     return card;
   }
 
+  function isTabPowered(index) {
+    return Boolean(tabPowered[index]);
+  }
+
+  function setTabPower(index, powered) {
+    const tab = config.tabs[index];
+    if (!tab) return;
+    if (tabStartTimers.has(index)) {
+      clearTimeout(tabStartTimers.get(index));
+      tabStartTimers.delete(index);
+    }
+
+    tabPowered[index] = Boolean(powered);
+    const wv = webviewMap.get(index);
+    refreshTabHeaderStatic(index);
+    renderSingleTabBar();
+
+    if (!wv) return;
+    if (tabPowered[index]) {
+      const stats = document.getElementById(`stats_${index}`);
+      if (stats) stats.textContent = 'Đang mở & kết nối...';
+      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
+      if (!curUrl || curUrl === 'about:blank') {
+        try {
+          if (typeof wv.loadURL === 'function') wv.loadURL(GAME_URL);
+          else wv.src = GAME_URL;
+        } catch (_) {
+          wv.src = GAME_URL;
+        }
+      } else {
+        pushConfigToWebview(index);
+      }
+    } else {
+      telemetryMap.delete(index);
+      try { wv.stop(); } catch (_) {}
+      try { wv.setAudioMuted(true); } catch (_) {}
+      try {
+        if (typeof wv.loadURL === 'function') wv.loadURL('about:blank');
+        else wv.src = 'about:blank';
+      } catch (_) {
+        wv.src = 'about:blank';
+      }
+    }
+  }
+
+  function startAllTabs() {
+    for (let i = 0; i < config.tabCount; i++) {
+      if (tabStartTimers.has(i)) {
+        clearTimeout(tabStartTimers.get(i));
+        tabStartTimers.delete(i);
+      }
+      if (i === 0) {
+        setTabPower(i, true);
+      } else {
+        const timer = setTimeout(() => {
+          tabStartTimers.delete(i);
+          if (i < config.tabCount) setTabPower(i, true);
+        }, i * 180);
+        tabStartTimers.set(i, timer);
+      }
+    }
+  }
+
+  function stopAllTabs() {
+    for (let i = 0; i < 8; i++) {
+      if (tabStartTimers.has(i)) {
+        clearTimeout(tabStartTimers.get(i));
+        tabStartTimers.delete(i);
+      }
+      if (i < config.tabCount || isTabPowered(i)) {
+        setTabPower(i, false);
+      }
+    }
+  }
+
   function renderSingleTabBar() {
     if (config.layout !== 'single') return;
     singleTabBar.innerHTML = '';
     for (let i = 0; i < config.tabCount; i++) {
       const tab = config.tabs[i];
       const tel = telemetryMap.get(i);
+      const powered = isTabPowered(i);
       const pill = document.createElement('button');
       pill.className = `single-tab-pill ${i === activeSingleIndex ? 'active' : ''}`;
-      const name = tel?.heroName || tab.label || `Tab ${i + 1}`;
-      pill.innerHTML = `<span class="status-dot ${tel?.inGame ? 'online' : ''}"></span><span>${i + 1}. ${escapeHtml(name)}</span>`;
+      const name = (powered && tel?.heroName) || tab.label || `Tab ${i + 1}`;
+      const dotCls = !powered ? 'stopped' : (tel?.inGame ? 'online' : '');
+      pill.innerHTML = `<span class="status-dot ${dotCls}"></span><span>${i + 1}. ${escapeHtml(name)}${powered ? '' : ' (Tắt)'}</span>`;
       pill.addEventListener('click', () => {
         activeSingleIndex = i;
         renderGrid();
@@ -365,6 +480,12 @@
 
   function refreshTabHeaderStatic(index) {
     const tab = config.tabs[index];
+    const powered = isTabPowered(index);
+    const powerOnBtn = document.getElementById(`powerOnBtn_${index}`);
+    if (powerOnBtn) powerOnBtn.classList.toggle('active', powered);
+    const powerOffBtn = document.getElementById(`powerOffBtn_${index}`);
+    if (powerOffBtn) powerOffBtn.classList.toggle('active', !powered);
+
     const autoBtn = document.getElementById(`autoBtn_${index}`);
     if (autoBtn) {
       autoBtn.classList.toggle('on', Boolean(tab.autopilot.enabled));
@@ -378,18 +499,46 @@
     const card = webviewGrid.querySelector(`.tab-card[data-index="${index}"]`);
     if (card) {
       card.classList.toggle('is-ultra-light', Boolean(tab.ultraLight));
+      card.classList.toggle('is-stopped', !powered);
     }
     const overlay = document.getElementById(`ultraOverlay_${index}`);
     if (overlay) {
-      overlay.classList.toggle('hidden', !tab.ultraLight);
+      overlay.classList.toggle('hidden', !tab.ultraLight || !powered);
     }
+    const stoppedOverlay = document.getElementById(`stoppedOverlay_${index}`);
+    if (stoppedOverlay) {
+      stoppedOverlay.classList.toggle('hidden', powered);
+    }
+    const stoppedTitle = document.getElementById(`stoppedTitle_${index}`);
+    if (stoppedTitle) {
+      stoppedTitle.textContent = `Tab ${index + 1} — ${tab.label || 'Tài khoản ' + (index + 1)}`;
+    }
+    const stoppedSub = document.getElementById(`stoppedSub_${index}`);
+    if (stoppedSub) {
+      stoppedSub.textContent = tab.username
+        ? 'Đã lưu tài khoản • Bấm Bật Tab để mở & đăng nhập'
+        : 'Tab đang tắt • Bấm Bật Tab để mở game';
+    }
+
+    if (!powered) {
+      const dot = document.getElementById(`dot_${index}`);
+      const title = document.getElementById(`title_${index}`);
+      const stats = document.getElementById(`stats_${index}`);
+      if (dot) {
+        dot.classList.remove('online', 'error');
+        dot.classList.add('stopped');
+      }
+      if (title) title.textContent = `Tab ${index + 1} — ${tab.label || 'Tài khoản ' + (index + 1)}`;
+      if (stats) stats.textContent = 'Đã tắt (Offline)';
+    }
+
     const wv = webviewMap.get(index);
     if (wv) {
       try {
-        wv.setAudioMuted(Boolean(tab.ultraLight));
+        wv.setAudioMuted(!powered || Boolean(tab.ultraLight));
       } catch (_) {}
     }
-    if (tab.ultraLight) {
+    if (powered && tab.ultraLight) {
       renderUltraOverlay(index, telemetryMap.get(index));
     }
     const zoomBtn = document.getElementById(`zoomValBtn_${index}`);
@@ -400,7 +549,7 @@
 
   async function injectIntoWebview(index) {
     const wv = webviewMap.get(index);
-    if (!wv || !injectBundle) return;
+    if (!wv || !injectBundle || !isTabPowered(index)) return;
     try {
       await wv.executeJavaScript(injectBundle);
       await pushConfigToWebview(index);
@@ -410,13 +559,13 @@
   async function pushConfigToWebview(index) {
     const wv = webviewMap.get(index);
     const tab = config.tabs[index];
-    if (!wv || !tab) return;
+    if (!wv || !tab || !isTabPowered(index)) return;
     const payload = {
       tabIndex: index,
       username: tab.username,
       password: tab.password,
       characterSlot: tab.characterSlot,
-      autoLogin: tab.autoLogin,
+      autoLogin: isTabPowered(index) && Boolean(tab.username && tab.password),
       fpsLimit: config.fpsLimit,
       viewMode: config.viewMode,
       ultraLight: Boolean(tab.ultraLight),
@@ -431,11 +580,12 @@
   function startTelemetryLoop() {
     setInterval(async () => {
       for (let i = 0; i < config.tabCount; i++) {
+        if (!isTabPowered(i)) continue;
         const wv = webviewMap.get(i);
         if (!wv) continue;
         try {
           const tel = await wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.getStatus()');
-          if (tel) {
+          if (tel && isTabPowered(i)) {
             telemetryMap.set(i, tel);
             renderTabTelemetry(i, tel);
           }
@@ -604,9 +754,6 @@
             <option value="2" ${t.characterSlot === 2 ? 'selected' : ''}>Ô 3</option>
           </select>
         </td>
-        <td style="text-align:center;">
-          <input type="checkbox" data-acc-field="autoLogin" data-idx="${i}" ${t.autoLogin ? 'checked' : ''} />
-        </td>
         <td>
           <button class="btn-mini" data-clear-session="${i}" title="Xóa cookie & localStorage riêng của tab này">Xóa phiên</button>
         </td>
@@ -622,7 +769,6 @@
             <th>Username</th>
             <th>Password</th>
             <th>Nhân vật</th>
-            <th>Tự login</th>
             <th>Phiên</th>
           </tr>
         </thead>
@@ -637,7 +783,7 @@
         if (res.ok) {
           btn.textContent = 'Đã xóa';
           const wv = webviewMap.get(idx);
-          if (wv) wv.reload();
+          if (wv && isTabPowered(idx)) wv.reload();
         }
       });
     });
@@ -653,7 +799,6 @@
       config.tabs[i].username = q('username').value.trim();
       config.tabs[i].password = q('password').value;
       config.tabs[i].characterSlot = Number(q('characterSlot').value) || 0;
-      config.tabs[i].autoLogin = Boolean(q('autoLogin').checked);
     }
   }
 
@@ -740,6 +885,13 @@
       await persistAndPushAll();
     });
 
+    document.getElementById('startAllTabsBtn').addEventListener('click', () => {
+      startAllTabs();
+    });
+    document.getElementById('stopAllTabsBtn').addEventListener('click', () => {
+      stopAllTabs();
+    });
+
     layoutGroup.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         config.layout = btn.dataset.layout;
@@ -804,6 +956,10 @@
 
     document.getElementById('saveAccountsBtn').addEventListener('click', async () => {
       readAccountsFormIntoConfig();
+      for (let i = 0; i < config.tabCount; i++) {
+        refreshTabHeaderStatic(i);
+      }
+      renderSingleTabBar();
       await persistAndPushAll();
       accountsModal.classList.add('hidden');
     });
@@ -818,8 +974,7 @@
           label: t.label,
           username: t.username,
           password: t.password,
-          characterSlot: t.characterSlot,
-          autoLogin: t.autoLogin
+          characterSlot: t.characterSlot
         }))
       };
       await window.vlmAPI.exportAccountsJson(payload);
@@ -836,8 +991,11 @@
         config.tabs[idx].username = item.username || '';
         config.tabs[idx].password = item.password || '';
         config.tabs[idx].characterSlot = [0, 1, 2].includes(Number(item.characterSlot)) ? Number(item.characterSlot) : 0;
-        config.tabs[idx].autoLogin = Boolean(item.autoLogin);
       });
+      for (let i = 0; i < config.tabCount; i++) {
+        refreshTabHeaderStatic(i);
+      }
+      renderSingleTabBar();
       await persistAndPushAll();
       openAccountsModal();
     });
