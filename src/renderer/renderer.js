@@ -341,7 +341,7 @@
       }
       syncTopbarFromConfig();
       renderGrid();
-      await window.vlmAPI.saveConfig(config);
+      await persistAndPushAll();
     });
 
     return card;
@@ -437,6 +437,9 @@
       pill.addEventListener('click', () => {
         activeSingleIndex = i;
         renderGrid();
+        for (let k = 0; k < config.tabCount; k++) {
+          if (isTabPowered(k)) pushConfigToWebview(k);
+        }
       });
       singleTabBar.appendChild(pill);
     }
@@ -560,6 +563,8 @@
     const wv = webviewMap.get(index);
     const tab = config.tabs[index];
     if (!wv || !tab || !isTabPowered(index)) return;
+    const isHiddenTab = config.layout === 'single' && index !== activeSingleIndex;
+    const dprCap = (config.layout === 'single' || config.tabCount <= 1) ? 1.5 : 1;
     const payload = {
       tabIndex: index,
       username: tab.username,
@@ -569,6 +574,8 @@
       fpsLimit: config.fpsLimit,
       viewMode: config.viewMode,
       ultraLight: Boolean(tab.ultraLight),
+      isHiddenTab,
+      dprCap,
       autopilot: tab.autopilot
     };
     try {
@@ -592,7 +599,7 @@
         } catch (_) {}
       }
       if (config.layout === 'single') renderSingleTabBar();
-    }, 2200);
+    }, 2500);
   }
 
   function formatBuffShort(sec) {
@@ -625,13 +632,15 @@
     const stats = document.getElementById(`stats_${index}`);
     if (!dot || !title || !stats) return;
 
-    dot.classList.remove('online', 'error');
+    dot.classList.remove('online', 'error', 'stopped');
     if (tel.loginBlockedReason) dot.classList.add('error');
     else if (tel.inGame) dot.classList.add('online');
 
     const tabLabel = config.tabs[index].label || `Tab ${index + 1}`;
+    let nextTitle;
+    let nextStats;
     if (tel.inGame) {
-      title.textContent = `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`;
+      nextTitle = `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`;
       const parts = [];
       if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/200`);
       if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
@@ -643,11 +652,14 @@
         if (b.luckRem > 0) parts.push(`QHT ${formatBuffShort(b.luckRem)}`);
       }
       if (tel.lastActionText) parts.push(tel.lastActionText);
-      stats.textContent = parts.join(' • ');
+      nextStats = parts.join(' • ');
     } else {
-      title.textContent = `Tab ${index + 1} — ${tabLabel}`;
-      stats.textContent = tel.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : tel.phase;
+      nextTitle = `Tab ${index + 1} — ${tabLabel}`;
+      nextStats = tel.loginBlockedReason ? `Lỗi: ${tel.loginBlockedReason}` : tel.phase;
     }
+
+    if (title.textContent !== nextTitle) title.textContent = nextTitle;
+    if (stats.textContent !== nextStats) stats.textContent = nextStats;
 
     if (config.tabs[index]?.ultraLight) {
       renderUltraOverlay(index, tel);
@@ -897,7 +909,7 @@
         config.layout = btn.dataset.layout;
         syncTopbarFromConfig();
         renderGrid();
-        await window.vlmAPI.saveConfig(config);
+        await persistAndPushAll();
       });
     });
 

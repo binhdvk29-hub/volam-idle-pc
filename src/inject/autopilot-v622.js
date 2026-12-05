@@ -17,6 +17,8 @@
       fpsLimit: 30,
       viewMode: 'normal',
       ultraLight: false,
+      isHiddenTab: false,
+      dprCap: 1,
       autopilot: {
         enabled: false,
         stealthMode: true,
@@ -74,72 +76,73 @@
     lastError: ''
   };
 
-  // ==================== FPS LIMITER (30 / 60 & SIÊU NHẸ ~1.5 FPS) ====================
+  // ==================== FPS LIMITER (VSYNC LOCKED 30/60 FPS & SIÊU NHẸ) ====================
   const nativeRAF = window.requestAnimationFrame.bind(window);
   const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
-  let lastFrameTime = 0;
-  let virtualRafId = 1;
-  const pendingRafMap = new Map();
+  let lastDeliveredRafTs = -Infinity;
+  let virtualRafId = -1;
+  const pendingRafMap = new Map(); // virtualId (< 0) -> { type: 'timer'|'raf', handle }
+
+  function getEffectiveFpsLimit() {
+    if (state.antiLagRunning) return 30;
+    if (state.config.ultraLight) return 1.5;
+    if (state.config.isHiddenTab) return 12;
+    return Number(state.config.fpsLimit) || 60;
+  }
 
   window.requestAnimationFrame = function (cb) {
-    const limit = state.antiLagRunning
-      ? 30
-      : (state.config.ultraLight ? 1.5 : (Number(state.config.fpsLimit) || 60));
-    if (limit >= 60) {
+    const limit = getEffectiveFpsLimit();
+    if (limit >= 58) {
       return nativeRAF(cb);
     }
+
     const minInterval = 1000 / limit;
-    const now = performance.now();
-    const elapsed = now - lastFrameTime;
+    const vid = virtualRafId--;
 
-    if (elapsed >= minInterval - 1.5) {
-      lastFrameTime = now;
-      return nativeRAF(cb);
+    // Chế độ Siêu nhẹ (~1.5 FPS): dùng setTimeout để giảm tối đa số lần đánh thức JS
+    if (limit <= 5) {
+      const elapsed = performance.now() - (lastDeliveredRafTs > 0 ? lastDeliveredRafTs : 0);
+      const waitMs = Math.max(16, minInterval - elapsed);
+      const timer = setTimeout(() => {
+        if (!pendingRafMap.has(vid)) return;
+        const nativeId = nativeRAF((ts) => {
+          pendingRafMap.delete(vid);
+          lastDeliveredRafTs = ts;
+          cb(ts);
+        });
+        pendingRafMap.set(vid, { type: 'raf', handle: nativeId });
+      }, waitMs);
+      pendingRafMap.set(vid, { type: 'timer', handle: timer });
+      return vid;
     }
 
-    const vid = virtualRafId++;
-    const waitMs = Math.max(12, minInterval - elapsed);
-    const timer = setTimeout(() => {
+    // 30 FPS / 12 FPS tab ẩn: chia nhịp trực tiếp trên nativeRAF theo vsync (không dùng setTimeout gây giật nhịp)
+    const pump = (ts) => {
       if (!pendingRafMap.has(vid)) return;
-      pendingRafMap.delete(vid);
-      const nativeId = nativeRAF((ts) => {
-        lastFrameTime = performance.now();
+      if (ts - lastDeliveredRafTs >= minInterval - 2.0) {
+        pendingRafMap.delete(vid);
+        lastDeliveredRafTs = ts;
         cb(ts);
-      });
-      pendingRafMap.set(-vid, nativeId);
-    }, waitMs);
-    pendingRafMap.set(vid, timer);
+      } else {
+        const nextId = nativeRAF(pump);
+        pendingRafMap.set(vid, { type: 'raf', handle: nextId });
+      }
+    };
+    const firstId = nativeRAF(pump);
+    pendingRafMap.set(vid, { type: 'raf', handle: firstId });
     return vid;
   };
 
   window.cancelAnimationFrame = function (id) {
-    if (pendingRafMap.has(id)) {
-      clearTimeout(pendingRafMap.get(id));
+    const entry = pendingRafMap.get(id);
+    if (entry) {
       pendingRafMap.delete(id);
-      return;
-    }
-    if (pendingRafMap.has(-id)) {
-      nativeCancelRAF(pendingRafMap.get(-id));
-      pendingRafMap.delete(-id);
+      if (entry.type === 'timer') clearTimeout(entry.handle);
+      else nativeCancelRAF(entry.handle);
       return;
     }
     nativeCancelRAF(id);
   };
-
-  // ==================== CANVAS DRAW SKIP (SIÊU NHẸ) ====================
-  if (window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype) {
-    const proto = window.CanvasRenderingContext2D.prototype;
-    ['drawImage', 'fillRect', 'strokeRect', 'fillText', 'strokeText', 'fill', 'stroke'].forEach((method) => {
-      const orig = proto[method];
-      if (typeof orig !== 'function') return;
-      proto[method] = function (...args) {
-        if (state.config.ultraLight && this?.canvas?.isConnected) {
-          return;
-        }
-        return orig.apply(this, args);
-      };
-    });
-  }
 
   // ==================== BASE LAYOUT FIX (HIỂN THỊ ĐỦ TAB TRONG MANAGER) ====================
   function ensureBaseLayoutFix() {
@@ -217,7 +220,7 @@
       `;
     } else if (mode === 'hide-map') {
       styleEl.textContent = `
-        canvas, .map-bg, #mapCanvas { opacity: 0.06 !important; filter: grayscale(1) !important; }
+        canvas, .map-bg, #mapCanvas { opacity: 0.12 !important; }
         * { text-shadow: none !important; box-shadow: none !important; }
       `;
     } else if (mode === 'ultra-light') {
@@ -378,6 +381,10 @@
   }
 
   // ==================== ĐỌC TRẠNG THÁI TRỰC TIẾP TỪ LOCALSTORAGE + DOM ====================
+  let cachedSaveKey = '';
+  let cachedSaveRaw = null;
+  let cachedSaveResult = null;
+
   function readSaveState() {
     try {
       const slotRaw = sessionStorage.getItem('jxidle_in') || localStorage.getItem('jxidle_slot') || '0';
@@ -385,9 +392,15 @@
       const key = slot === 0 ? 'jxidle' : 'jxidle_' + (slot + 1);
       const raw = localStorage.getItem(key);
       if (!raw) return null;
+      if (key === cachedSaveKey && raw === cachedSaveRaw && cachedSaveResult) {
+        return cachedSaveResult;
+      }
       const parsed = JSON.parse(raw);
       const save = typeof parsed.d === 'string' ? JSON.parse(parsed.d) : parsed;
-      return { slot, key, save };
+      cachedSaveKey = key;
+      cachedSaveRaw = raw;
+      cachedSaveResult = { slot, key, save };
+      return cachedSaveResult;
     } catch (_) {
       return null;
     }
@@ -1095,9 +1108,15 @@
           ...(nextCfg.autopilot || {})
         }
       };
+      const prevDprCap = window.__VLM_DPR_CAP__;
       const effectiveMode = state.config.ultraLight ? 'ultra-light' : (state.config.viewMode || 'normal');
       ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
+      window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight || state.config.isHiddenTab);
+      window.__VLM_DPR_CAP__ = Number(state.config.dprCap) || 1;
+      if (prevDprCap !== window.__VLM_DPR_CAP__) {
+        try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+      }
       window.__VLM_TARGET_PRIO__ = state.config.autopilot.targetPriority || 'near';
       window.__VLM_TOWER_KITE__ = state.config.autopilot.towerKiteMode || 'auto';
       window.__VLM_COMBAT_RANGE__ = resolveCombatRange();

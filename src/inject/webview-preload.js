@@ -336,6 +336,18 @@ window.__VLM_GAME_BUFFS__ = {
     patched = patched.replace(tdCombatAnchor, () => tdCombatRepl);
   }
 
+  const dprAnchor = '  const requested = Math.min(2, window.devicePixelRatio || 1) * $8();';
+  const dprRepl = '  const requested = Math.min(window.__VLM_DPR_CAP__ || 1.25, window.devicePixelRatio || 1) * $8();';
+  if (patched.includes(dprAnchor)) {
+    patched = patched.replace(dprAnchor, () => dprRepl);
+  }
+
+  const drawFnAnchor = 'var D_ = function (A) {';
+  const drawFnRepl = 'var D_ = function (A) {\n  if (window.__VLM_SKIP_DRAW__) return;';
+  if (patched.includes(drawFnAnchor)) {
+    patched = patched.replace(drawFnAnchor, () => drawFnRepl);
+  }
+
   return patched;
 }
 
