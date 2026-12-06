@@ -709,7 +709,8 @@
     if (tel.inGame) {
       nextTitle = `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`;
       const parts = [];
-      if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/200`);
+      const dtMax = Number(tel.dtLimit) || 140;
+      if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/${dtMax}`);
       if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
       if (tel.phucDuyen !== null) parts.push(`PD ${tel.phucDuyen}`);
       const b = tel.buffs;
@@ -749,9 +750,10 @@
 
     const hpMp = tel?.hp || tel?.mp ? `${tel.hp || '?'} / ${tel.mp || '?'}` : '—';
     const hpPct = tel?.inGame ? parseHpRatio(tel?.hp) : 100;
+    const dtMax = Math.max(1, Number(tel?.dtLimit) || 140);
     const dtNum = tel?.dtToday !== null && tel?.dtToday !== undefined ? Number(tel.dtToday) || 0 : 0;
-    const dtVal = tel?.dtToday !== null && tel?.dtToday !== undefined ? `${dtNum}/200` : '—';
-    const dtPct = Math.min(100, Math.max(0, Math.round((dtNum / 200) * 100)));
+    const dtVal = tel?.dtToday !== null && tel?.dtToday !== undefined ? `${dtNum}/${dtMax}` : '—';
+    const dtPct = Math.min(100, Math.max(0, Math.round((dtNum / dtMax) * 100)));
     const ringCirc = 119.38;
     const ringOffset = (ringCirc * (1 - dtPct / 100)).toFixed(2);
 

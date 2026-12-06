@@ -72,6 +72,7 @@
     lastDungeonCheckAt: 0,
     lastWeeklyBossCheckAt: 0,
     lastMapCheckAt: 0,
+    lastModeSwitchAt: 0,
     lastSellAt: 0,
     lastActionText: 'Sẵn sàng',
     lastError: ''
@@ -288,7 +289,7 @@
     const style = document.createElement('style');
     style.id = STEALTH_STYLE_ID;
     style.textContent = `
-      #modal, #u20zl, #mswMenu, #panel {
+      #modal, #u20zl, #mswMenu {
         opacity: 0 !important;
         pointer-events: none !important;
         transition: none !important;
@@ -524,10 +525,36 @@
     };
   }
 
+  function readLiveGameState(save) {
+    try {
+      if (window.__VLM_GAME_STATE__ && typeof window.__VLM_GAME_STATE__.getLive === 'function') {
+        const live = window.__VLM_GAME_STATE__.getLive();
+        if (live) return live;
+      }
+    } catch (_) {}
+    return {
+      mode: save?.mode || 'farm',
+      zone: null,
+      alt: 0,
+      town: false,
+      inDg: save?.mode === 'dg',
+      inTower: save?.mode === 'tower',
+      dtToday: save?.dt?.today != null ? Number(save.dt.today) : null,
+      dtLimit: 140
+    };
+  }
+
+  function isUserBusyWithOverlay() {
+    if (Date.now() - state.lastHumanAt < 4000) return true;
+    const modal = document.getElementById('modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
+  }
+
   function readTelemetry() {
     const inGame = isInGame();
     const saveWrap = readSaveState();
     const s = saveWrap?.save || null;
+    const live = readLiveGameState(s);
     const textOf = (id) => document.getElementById(id)?.textContent?.trim() || '';
 
     let phase = 'Đang tải...';
@@ -545,7 +572,7 @@
       phase,
       heroName: textOf('heroName'),
       level: s?.lvl ?? textOf('lv'),
-      mode: s?.mode || '',
+      mode: live?.mode || s?.mode || 'farm',
       stage: textOf('stageLbl'),
       gold: textOf('gold'),
       knb: s?.knb ?? textOf('knbTop'),
@@ -553,7 +580,8 @@
       mp: textOf('mpTxt'),
       xp: textOf('xpTxt'),
       power: textOf('pwS'),
-      dtToday: s?.dt?.today ?? null,
+      dtToday: live?.dtToday ?? s?.dt?.today ?? null,
+      dtLimit: live?.dtLimit ?? 140,
       phucDuyen: s?.rw?.fd ?? null,
       wbTries: s?.rw?.wbTries ?? null,
       wbRank: s?.rw?.wbRank ?? null,
@@ -999,7 +1027,11 @@
       const ap = state.config.autopilot;
       const saveWrap = readSaveState();
       const save = saveWrap?.save || {};
+      const live = readLiveGameState(save);
+      const currentMode = live?.mode || save.mode || 'farm';
+      const dtLimit = Number(live?.dtLimit) || 140;
       const now = Date.now();
+      const overlayBusy = isUserBusyWithOverlay();
 
       ensureAutoCombatEnabled();
 
@@ -1015,43 +1047,49 @@
       }
 
       // 1. Điểm danh / Mốc cấp / Rương Phúc Duyên (kiểm tra mỗi 30 phút)
-      if (ap.doDailyGifts && now - state.lastDailyGiftAt > 30 * 60 * 1000) {
+      if (ap.doDailyGifts && !overlayBusy && now - state.lastDailyGiftAt > 30 * 60 * 1000) {
         await runDailyGifts();
         return;
       }
 
-      // 2. Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong 200 vòng hôm nay)
-      const dtToday = Number(save?.dt?.today ?? 200);
-      if (ap.doQuestHelper && dtToday < 200) {
-        if (save.mode !== 'quest') {
-          await withStealth(() => switchMode('quest'));
+      // 2. Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
+      const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
+      if (ap.doQuestHelper && dtToday < dtLimit) {
+        if (currentMode !== 'quest') {
+          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+            state.lastModeSwitchAt = now;
+            await withStealth(() => switchMode('quest'));
+          }
         } else {
-          setAction(`Đang chạy Dã Tẩu (${dtToday}/200)`);
+          setAction(`Đang chạy Dã Tẩu (${dtToday}/${dtLimit})`);
         }
         return;
       }
 
       // 3. Phó bản (kiểm tra mỗi 20 phút nếu không đang trong dg)
-      if (ap.doDungeon && save.mode !== 'dg' && now - state.lastDungeonCheckAt > 20 * 60 * 1000) {
+      if (ap.doDungeon && currentMode !== 'dg' && !live?.inDg && !overlayBusy && now - state.lastDungeonCheckAt > 20 * 60 * 1000) {
         const enteredDg = await runDungeonCheck();
         if (enteredDg) return;
       }
-      if (save.mode === 'dg') {
+      if (currentMode === 'dg' || live?.inDg) {
         setAction('Đang đánh Phó bản');
         return;
       }
 
       // 4. Boss tuần (kiểm tra mỗi 25 phút nếu còn lượt hoặc chưa nhận rương)
       const hasWbWork = save?.rw && (!save.rw.wbClaimed || Number(save.rw.wbTries || 0) > 0);
-      if (ap.doWeeklyBoss && hasWbWork && now - state.lastWeeklyBossCheckAt > 25 * 60 * 1000) {
+      if (ap.doWeeklyBoss && hasWbWork && !overlayBusy && now - state.lastWeeklyBossCheckAt > 25 * 60 * 1000) {
         const enteredWb = await runWeeklyBoss(save);
         if (enteredWb) return;
       }
 
       // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp
       if (ap.afterDailyMode === 'tower') {
-        if (save.mode !== 'tower') {
-          await withStealth(() => switchMode('tower'));
+        if (currentMode !== 'tower') {
+          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+            state.lastModeSwitchAt = now;
+            await withStealth(() => switchMode('tower'));
+          }
         } else {
           const rangeType = resolveCombatRange();
           setAction(
@@ -1061,14 +1099,30 @@
           );
         }
       } else {
-        if (save.mode !== 'farm') {
-          await withStealth(() => switchMode('farm'));
+        if (currentMode !== 'farm') {
+          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+            state.lastModeSwitchAt = now;
+            await withStealth(() => switchMode('farm'));
+          }
         }
-        if (now - state.lastMapCheckAt > 60 * 1000) {
-          await withStealth(() => selectFarmMap(Number(ap.farmZone) || 0, Number(ap.farmAlt) || 0));
+        const wantZone = Number(ap.farmZone) || 0;
+        const wantAlt = Number(ap.farmAlt) || 0;
+        const alreadyOnMap =
+          live &&
+          live.zone !== null &&
+          live.zone === wantZone &&
+          live.alt === wantAlt &&
+          !live.town &&
+          !live.inDg &&
+          !live.inTower;
+        if (alreadyOnMap) {
+          state.lastMapCheckAt = now;
+          setAction(`Đang Luyện công (Map ${wantZone}:${wantAlt})`);
+        } else if (now - state.lastMapCheckAt > 60 * 1000 && !overlayBusy) {
+          await withStealth(() => selectFarmMap(wantZone, wantAlt));
           state.lastMapCheckAt = now;
         } else {
-          setAction(`Đang Luyện công (Map ${ap.farmZone}:${ap.farmAlt})`);
+          setAction(`Đang Luyện công (Map ${wantZone}:${wantAlt})`);
         }
       }
     } catch (err) {

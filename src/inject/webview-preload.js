@@ -330,6 +330,42 @@ window.__VLM_GAME_BUFFS__ = {
     }
   }
 };
+
+window.__VLM_GAME_STATE__ = {
+  getLive: function () {
+    if (typeof o === "undefined" || !o || !o.fac) return null;
+    const curZone = typeof DA === "function" && typeof d0 !== "undefined"
+      ? DA(Math.min(o.stage || 1, d0))
+      : null;
+    const curAlt = curZone !== null && o.zalt ? (Number(o.zalt[curZone]) || 0) : 0;
+    const dtLimit = typeof Qe === "function" ? (Number(Qe()) || 140) : 140;
+    const dtToday = o.dt && o.dt.today != null ? (Number(o.dt.today) || 0) : 0;
+    return {
+      mode: o.mode || "farm",
+      zone: curZone,
+      alt: curAlt,
+      town: Boolean(typeof l !== "undefined" && l && l.town),
+      inDg: Boolean(typeof l !== "undefined" && l && l.dg),
+      inTower: Boolean(typeof l !== "undefined" && l && l.tower),
+      dtToday: dtToday,
+      dtLimit: dtLimit
+    };
+  }
+};
+
+var __vlmCaptureScrolls = function (selectors) {
+  const saved = [];
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el && el.scrollTop > 0) saved.push([el, el.scrollTop]);
+  }
+  return saved;
+};
+var __vlmRestoreScrolls = function (saved) {
+  for (const [el, top] of saved) {
+    if (el && el.isConnected) el.scrollTop = top;
+  }
+};
 `;
   if (patched.includes(tdCombatAnchor) && patched.includes(rDAnchor)) {
     patched = patched.replace(rDAnchor, () => towerKiteHelper + '\n' + buffBridgeHelper + '\n' + rDAnchor);
@@ -346,6 +382,86 @@ window.__VLM_GAME_BUFFS__ = {
   const drawFnRepl = 'var D_ = function (A) {\n  if (window.__VLM_SKIP_DRAW__) return;';
   if (patched.includes(drawFnAnchor)) {
     patched = patched.replace(drawFnAnchor, () => drawFnRepl);
+  }
+
+  const sourceLootAnchor =
+    '  if (result.equipmentIds.length) {\n' +
+    '    localEquipmentRun("source-loot", async () => {\n' +
+    '      await localEquipmentAutoEquip();\n' +
+    '      await localEquipmentLoot(true, false, true);\n' +
+    '      await localEquipmentAutoFuse(true);\n' +
+    '      await localEquipmentAutoStable();\n' +
+    '      await localEquipmentAutoJunk();\n' +
+    '    });\n' +
+    '  }';
+  const sourceLootRepl =
+    '  if (result.equipmentIds.length) {\n' +
+    '    localEquipmentRun("source-loot", async () => {\n' +
+    '      window.__vlmBgLootDepth = (window.__vlmBgLootDepth || 0) + 1;\n' +
+    '      try {\n' +
+    '        await localEquipmentAutoEquip();\n' +
+    '        await localEquipmentLoot(true, false, true);\n' +
+    '        await localEquipmentAutoFuse(true);\n' +
+    '        await localEquipmentAutoStable();\n' +
+    '        await localEquipmentAutoJunk();\n' +
+    '      } finally {\n' +
+    '        window.__vlmBgLootDepth = Math.max(0, (window.__vlmBgLootDepth || 1) - 1);\n' +
+    '      }\n' +
+    '    });\n' +
+    '  }';
+  if (patched.includes(sourceLootAnchor)) {
+    patched = patched.replace(sourceLootAnchor, () => sourceLootRepl);
+  }
+
+  const anAnchor =
+    'var An = function () {\n' +
+    '  renderLootInventory();\n' +
+    '};';
+  const anRepl =
+    'var An = function () {\n' +
+    '  const __s = typeof __vlmCaptureScrolls === "function" ? __vlmCaptureScrolls(["#panel", "#u2bagw", "#t-inv"]) : [];\n' +
+    '  renderLootInventory();\n' +
+    '  if (typeof __vlmRestoreScrolls === "function") __vlmRestoreScrolls(__s);\n' +
+    '};';
+  if (patched.includes(anAnchor)) {
+    patched = patched.replace(anAnchor, () => anRepl);
+  }
+
+  const vAnchor =
+    'var V = function () {\n' +
+    '  (typeof cg == "function" && cg(),\n' +
+    '    o.fac &&\n' +
+    '      (l.dirty && D0(),\n' +
+    '      { log: yv, char: Bs, skill: Zn, inv: An, forge: ll, quest: m2, more: Ao }[PA](),\n' +
+    '      PA !== "inv" && typeof dn == "function" && dn() && ((R = !1), An()),\n' +
+    '      qA(),\n' +
+    '      _s()));\n' +
+    '};';
+  const vRepl =
+    'var V = function () {\n' +
+    '  typeof cg == "function" && cg();\n' +
+    '  if (!o.fac) return;\n' +
+    '  l.dirty && D0();\n' +
+    '  const __bgLoot = (window.__vlmBgLootDepth || 0) > 0;\n' +
+    '  if (__bgLoot && PA !== "inv" && PA !== "char") {\n' +
+    '    if (typeof dn == "function" && dn()) R = !0;\n' +
+    '  } else {\n' +
+    '    const __s = typeof __vlmCaptureScrolls === "function" ? __vlmCaptureScrolls(["#panel", "#t-" + PA, "#u2bagw"]) : [];\n' +
+    '    ({ log: yv, char: Bs, skill: Zn, inv: An, forge: ll, quest: m2, more: Ao }[PA]());\n' +
+    '    PA !== "inv" && typeof dn == "function" && dn() && ((R = !1), An());\n' +
+    '    if (typeof __vlmRestoreScrolls === "function") __vlmRestoreScrolls(__s);\n' +
+    '  }\n' +
+    '  qA();\n' +
+    '  _s();\n' +
+    '};';
+  if (patched.includes(vAnchor)) {
+    patched = patched.replace(vAnchor, () => vRepl);
+  }
+
+  const pInvAnchor = 'R && (PA === "inv" || (typeof dn == "function" && dn())) && An());';
+  const pInvRepl = 'R && (PA === "inv" || (typeof dn == "function" && dn())) && (performance.now() - (window.__vlmLastAnAt || 0) >= 350) && ((window.__vlmLastAnAt = performance.now()), An()));';
+  if (patched.includes(pInvAnchor)) {
+    patched = patched.replace(pInvAnchor, () => pInvRepl);
   }
 
   return patched;
