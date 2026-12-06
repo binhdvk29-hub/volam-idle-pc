@@ -1,5 +1,5 @@
 // Preload cho <webview> — Chạy trước bootstrap.js để hỗ trợ chọn mục tiêu ưu tiên (Gần nhất / Nhiệm vụ / Boss 3 cấp)
-const { webFrame } = require('electron');
+const { webFrame, ipcRenderer } = require('electron');
 
 function patchGameScriptSource(code) {
   let patched = code;
@@ -520,6 +520,20 @@ const mainWorldBootstrap = `
 try {
   webFrame.executeJavaScript(mainWorldBootstrap);
 } catch (_) {}
+
+if (ipcRenderer && typeof window !== 'undefined') {
+  try {
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e && e.isTrusted !== false) {
+          ipcRenderer.sendToHost('vlm-webview-pointerdown');
+        }
+      },
+      { capture: true, passive: true }
+    );
+  } catch (_) {}
+}
 
 if (typeof module === 'object' && module.exports) {
   module.exports = { patchGameScriptSource };

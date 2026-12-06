@@ -7,6 +7,7 @@
   let injectBundle = '';
   let webviewPreloadUrl = '';
   let activeSingleIndex = 0;
+  let selectedTabIndex = 0;
   let activeAutoModalTab = 0;
   const webviewMap = new Map(); // tabIndex -> <webview>
   const telemetryMap = new Map(); // tabIndex -> last telemetry
@@ -21,6 +22,7 @@
   const fpsGroup = document.getElementById('fpsGroup');
   const viewModeSelect = document.getElementById('viewModeSelect');
   const toggleAllAutoBtn = document.getElementById('toggleAllAutoBtn');
+  const openAutoConfigBtn = document.getElementById('openAutoConfigBtn');
   const singleTabBar = document.getElementById('singleTabBar');
   const webviewGrid = document.getElementById('webviewGrid');
   const appVersionBadge = document.getElementById('appVersionBadge');
@@ -181,10 +183,26 @@
   }
 
   // ==================== WEBVIEW GRID & PARTITION ISOLATION ====================
+  function selectTab(index) {
+    const maxIdx = Math.max(0, (config?.tabCount || 1) - 1);
+    const next = Math.min(maxIdx, Math.max(0, Number(index) || 0));
+    selectedTabIndex = next;
+    activeAutoModalTab = next;
+    webviewGrid.querySelectorAll('.tab-card').forEach((card) => {
+      card.classList.toggle('is-selected', Number(card.dataset.index) === next);
+    });
+    if (openAutoConfigBtn && config?.tabs?.[next]) {
+      const tab = config.tabs[next];
+      const name = tab.label ? `Tab ${next + 1} (${tab.label})` : `Tab ${next + 1}`;
+      openAutoConfigBtn.title = `Tuỳ chọn cho ${name}`;
+    }
+  }
+
   function renderGrid() {
     webviewGrid.className = `webview-grid ${config.layout}`;
     singleTabBar.classList.toggle('hidden', config.layout !== 'single');
     if (activeSingleIndex >= config.tabCount) activeSingleIndex = 0;
+    if (selectedTabIndex >= config.tabCount) selectedTabIndex = 0;
 
     // Tạo hoặc giữ nguyên các card 0..tabCount-1, xóa card thừa
     const existingCards = Array.from(webviewGrid.querySelectorAll('.tab-card'));
@@ -213,6 +231,7 @@
       refreshTabHeaderStatic(i);
     }
 
+    selectTab(config.layout === 'single' ? activeSingleIndex : selectedTabIndex);
     renderSingleTabBar();
   }
 
@@ -220,7 +239,7 @@
     const tab = config.tabs[index];
     const powered = isTabPowered(index);
     const card = document.createElement('section');
-    card.className = `tab-card ${powered ? '' : 'is-stopped'}`;
+    card.className = `tab-card ${powered ? '' : 'is-stopped'}${index === selectedTabIndex ? ' is-selected' : ''}`;
     card.dataset.index = String(index);
 
     card.innerHTML = `
@@ -268,6 +287,18 @@
 
     const wv = card.querySelector('webview');
     webviewMap.set(index, wv);
+
+    card.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e && e.isTrusted !== false) selectTab(index);
+      },
+      true
+    );
+    wv.addEventListener('focus', () => selectTab(index));
+    wv.addEventListener('ipc-message', (e) => {
+      if (e.channel === 'vlm-webview-pointerdown') selectTab(index);
+    });
 
     wv.addEventListener('dom-ready', () => {
       const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
@@ -342,6 +373,7 @@
         config.layout = 'single';
         activeSingleIndex = index;
       }
+      selectTab(index);
       syncTopbarFromConfig();
       renderGrid();
       await persistAndPushAll();
@@ -499,6 +531,7 @@
       pill.innerHTML = `<span class="status-dot ${dotCls}"></span><span>${i + 1}. ${escapeHtml(name)}${powered ? '' : ' (Tắt)'}</span>`;
       pill.addEventListener('click', () => {
         activeSingleIndex = i;
+        selectTab(i);
         renderGrid();
         for (let k = 0; k < config.tabCount; k++) {
           if (isTabPowered(k)) pushConfigToWebview(k);
@@ -976,6 +1009,7 @@
     layoutGroup.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         config.layout = btn.dataset.layout;
+        if (config.layout === 'single') activeSingleIndex = selectedTabIndex;
         syncTopbarFromConfig();
         renderGrid();
         await persistAndPushAll();
@@ -1020,7 +1054,9 @@
     });
 
     document.getElementById('openAccountsBtn').addEventListener('click', openAccountsModal);
-    document.getElementById('openAutoConfigBtn').addEventListener('click', () => {
+    openAutoConfigBtn.addEventListener('click', () => {
+      const targetTab = config.layout === 'single' ? activeSingleIndex : selectedTabIndex;
+      selectTab(targetTab);
       populateStaticDropdowns();
       loadAutoFormForTab(activeAutoModalTab);
       autoModal.classList.remove('hidden');

@@ -1,6 +1,6 @@
 {
   "name": "volam-idle-pc",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Võ Lâm Idle Manager (PC Windows) - Quản lý đa tài khoản & AutoPilot v622 cho volamidle.vn",
   "main": "src/main/main.js",
   "author": "binhdvk29-hub",
