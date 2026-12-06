@@ -340,6 +340,39 @@ window.__VLM_GAME_STATE__ = {
     const curAlt = curZone !== null && o.zalt ? (Number(o.zalt[curZone]) || 0) : 0;
     const dtLimit = typeof Qe === "function" ? (Number(Qe()) || 140) : 140;
     const dtToday = o.dt && o.dt.today != null ? (Number(o.dt.today) || 0) : 0;
+    const safe = function (fn, fallback) {
+      try {
+        const v = fn();
+        return v === undefined ? fallback : v;
+      } catch (_) {
+        return fallback;
+      }
+    };
+    const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
+    const lbOk = safe(function () {
+      if (o.lvl < 20) return false;
+      if (typeof localDaTauClockDay === "function" && typeof localAssassinCanUse === "function") {
+        const day = localDaTauClockDay();
+        if (!day || !localAssassinCanUse(day, true)) return false;
+      }
+      if (typeof sourceAssassinBudget !== "undefined" && sourceAssassinBudget &&
+          sourceAssassinBudget.characterId === o.characterId && sourceAssassinBudget.remaining <= 0 &&
+          Date.now() < sourceAssassinBudget.resetAt) return false;
+      return true;
+    }, false);
+    const boatLeft = safe(function () {
+      return (typeof Xo === "function" && Xo() && typeof y0 === "function" && y0() && typeof Ve === "function") ? Ve() : 0;
+    }, 0);
+    const dgAvailable = safe(function () { return typeof qo === "function" && !!qo(); }, false);
+    const wb = safe(function () {
+      const r = I1();
+      return { tries: r.wbTries | 0, rank: r.wbRank || "", claimed: !!r.wbClaimed };
+    }, null);
+    const wbMax = safe(function () { return typeof qe === "number" ? qe : 3; }, 3);
+    const reborn = safe(function () { return Q().stat.reborn | 0; }, 0);
+    const invCount = Array.isArray(o.inv) ? o.inv.length : 0;
+    const invMax = safe(function () { return typeof INV_MAX === "number" ? INV_MAX : 0; }, 0);
+    const pendingTx = safe(function () { return typeof localRewardPending === "function" && !!localRewardPending(); }, false);
     return {
       mode: o.mode || "farm",
       zone: curZone,
@@ -347,9 +380,89 @@ window.__VLM_GAME_STATE__ = {
       town: Boolean(typeof l !== "undefined" && l && l.town),
       inDg: Boolean(typeof l !== "undefined" && l && l.dg),
       inTower: Boolean(typeof l !== "undefined" && l && l.tower),
+      inSat: Boolean(typeof l !== "undefined" && l && l.sat),
       dtToday: dtToday,
-      dtLimit: dtLimit
+      dtLimit: dtLimit,
+      lvl: o.lvl | 0,
+      reborn: reborn,
+      lb: lb,
+      lbOk: lbOk,
+      boatLeft: boatLeft,
+      dgAvailable: dgAvailable,
+      wb: wb,
+      wbMax: wbMax,
+      invCount: invCount,
+      invMax: invMax,
+      pendingTx: pendingTx,
+      kps: Number(o.kps) || 0
     };
+  }
+};
+
+window.__VLM_EXTRAS__ = {
+  ready: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    return Boolean(auth && storage && typeof o !== "undefined" && o && o.fac && typeof m0 === "number");
+  },
+  busy: function () {
+    const modal = document.getElementById("modal");
+    const storage = window.localGameStorage;
+    try {
+      return Boolean(
+        (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (storage && storage.frozen) ||
+        (modal && !modal.classList.contains("hidden"))
+      );
+    } catch (_) {
+      return true;
+    }
+  },
+  getRewardInfo: async function () {
+    if (!this.ready()) return { ok: false, reason: "not_ready" };
+    try {
+      if (typeof ka === "function" && typeof oe !== "undefined" && !oe.localLoading &&
+          (!oe.wallet || Date.now() - (oe.t || 0) > 60000)) {
+        await ka();
+      }
+    } catch (_) {}
+    const w = typeof oe !== "undefined" ? oe.wallet : null;
+    if (!w) return { ok: false, reason: "no_wallet" };
+    const limHb = (w.dailyLimits && w.dailyLimits.hb) ?? (w.dailyLimit ?? 20);
+    const limDhb = (w.dailyLimits && w.dailyLimits.dhb) ?? (w.dailyLimit ?? 20);
+    const usedHb = w.dailyUsed ? (w.dailyUsed.hb | 0) : 0;
+    const usedDhb = w.dailyUsed ? (w.dailyUsed.dhb | 0) : 0;
+    let achReady = 0;
+    try {
+      if (typeof localClaimableAchievements === "function") achReady = localClaimableAchievements(Q()).length;
+    } catch (_) {}
+    return {
+      ok: true,
+      hb: w.hb | 0,
+      dhb: w.dhb | 0,
+      hbOpenable: (w.hb | 0) > 0 && usedHb < limHb,
+      dhbOpenable: (w.dhb | 0) > 0 && usedDhb < limDhb,
+      achReady: achReady
+    };
+  },
+  openWallet: async function (kind) {
+    if (!this.ready() || this.busy()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/open", { slot: m0, kind: kind, all: true });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimAchievements: async function () {
+    if (!this.ready() || this.busy()) return { ok: false, reason: "busy" };
+    try {
+      const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
+      return { ok: Boolean(r && r.ok !== false) };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
   }
 };
 

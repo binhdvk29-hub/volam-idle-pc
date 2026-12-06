@@ -66,6 +66,9 @@
   const evChristmasCheckIn = document.getElementById('evChristmasCheckIn');
   const evChristmasEscort = document.getElementById('evChristmasEscort');
   const evChristmasBoss = document.getElementById('evChristmasBoss');
+  const evChristmasTree = document.getElementById('evChristmasTree');
+  const apAutoRewards = document.getElementById('apAutoRewards');
+  const apAssassinBoat = document.getElementById('apAssassinBoat');
 
   // Update controls
   const openUpdateBtn = document.getElementById('openUpdateBtn');
@@ -746,6 +749,8 @@
       nextTitle = `${tel.heroName || tabLabel} (Lv.${tel.level || '?'})`;
       const parts = [];
       const dtMax = Number(tel.dtLimit) || 140;
+      if (Array.isArray(tel.warnings) && tel.warnings.length) parts.push(`⚠ ${tel.warnings.join(', ')}`);
+      if (tel.kph > 0) parts.push(`~${tel.kph} quái/h`);
       if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/${dtMax}`);
       if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
       if (tel.phucDuyen !== null) parts.push(`PD ${tel.phucDuyen}`);
@@ -962,6 +967,9 @@
     evChristmasCheckIn.checked = Boolean(ap.evChristmasCheckIn);
     evChristmasEscort.checked = Boolean(ap.evChristmasEscort);
     evChristmasBoss.checked = Boolean(ap.evChristmasBoss);
+    evChristmasTree.checked = Boolean(ap.evChristmasTree);
+    apAutoRewards.checked = Boolean(ap.autoRewards);
+    apAssassinBoat.checked = ap.doAssassinBoat !== false;
   }
 
   function collectAutoForm() {
@@ -996,7 +1004,10 @@
       towerKiteMode: apTowerKite.value,
       evChristmasCheckIn: evChristmasCheckIn.checked,
       evChristmasEscort: evChristmasEscort.checked,
-      evChristmasBoss: evChristmasBoss.checked
+      evChristmasBoss: evChristmasBoss.checked,
+      evChristmasTree: evChristmasTree.checked,
+      autoRewards: apAutoRewards.checked,
+      doAssassinBoat: apAssassinBoat.checked
     };
   }
 

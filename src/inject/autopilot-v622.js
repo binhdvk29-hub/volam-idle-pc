@@ -49,7 +49,10 @@
         buyQtyQht: 1,
         evChristmasCheckIn: false,
         evChristmasEscort: false,
-        evChristmasBoss: false
+        evChristmasBoss: false,
+        evChristmasTree: false,
+        autoRewards: false,
+        doAssassinBoat: true
       }
     },
     // Trạng thái nội bộ
@@ -59,6 +62,11 @@
     christmasBusy: false,
     christmasNextCheckAt: 0,
     christmasLastPendingRetryAt: 0,
+    rewardsBusy: false,
+    rewardsNextAt: 0,
+    questExtraKey: '',
+    questExtraSince: 0,
+    questExtraGiveUpDay: '',
     antiLagRunning: false,
     antiLagStuckSince: 0,
     antiLagLastKills: null,
@@ -550,6 +558,42 @@
     };
   }
 
+  function vnDay() {
+    return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+
+  function buildWarnings(live) {
+    const warns = [];
+    if (!live) return warns;
+    if (live.lvl >= 200 && live.reborn < 10) warns.push('Cấp 200: nên Chuyển sinh');
+    if (live.invMax > 0 && live.invCount >= live.invMax) warns.push('Hành trang đầy');
+    if (live.pendingTx) warns.push('Giao dịch chờ xác nhận');
+    if (state.loginBlockedReason) warns.push(state.loginBlockedReason);
+    return warns;
+  }
+
+  // Còn việc trong chế độ Nhiệm vụ sau Dã Tẩu (Sát Thủ ≤ 20 lệnh bài/ngày, thuyền Phong Lăng Độ)?
+  function questExtrasPending(live, now) {
+    if (!live || live.lvl < 20) return false;
+    const day = vnDay();
+    if (state.questExtraGiveUpDay === day) return false;
+    const lbReady = live.lb > 0 && live.lbOk;
+    const boatReady = live.boatLeft > 0;
+    if (!lbReady && !boatReady) {
+      state.questExtraKey = '';
+      return false;
+    }
+    const key = `${live.lb}|${live.boatLeft}`;
+    if (key !== state.questExtraKey || live.inSat || live.inDg) {
+      state.questExtraKey = key;
+      state.questExtraSince = now;
+    } else if (now - state.questExtraSince > 5 * 60 * 1000) {
+      state.questExtraGiveUpDay = day;
+      return false;
+    }
+    return true;
+  }
+
   function isUserBusyWithOverlay() {
     if (Date.now() - state.lastHumanAt < 4000) return true;
     const modal = document.getElementById('modal');
@@ -588,6 +632,8 @@
       power: textOf('pwS'),
       dtToday: live?.dtToday ?? s?.dt?.today ?? null,
       dtLimit: live?.dtLimit ?? 140,
+      kph: Math.round((Number(live?.kps) || 0) * 3600),
+      warnings: buildWarnings(live),
       phucDuyen: s?.rw?.fd ?? null,
       wbTries: s?.rw?.wbTries ?? null,
       wbRank: s?.rw?.wbRank ?? null,
@@ -827,7 +873,7 @@
       }
 
       const wbGo = document.getElementById('wbGo');
-      if (wbGo && !wbGo.disabled && (save?.rw?.wbTries === undefined || Number(save?.rw?.wbTries) > 0)) {
+      if (wbGo && !wbGo.disabled) {
         safeClick(wbGo);
         entered = true;
         await sleep(250);
@@ -1072,18 +1118,42 @@
         return;
       }
 
-      // 3. Phó bản (kiểm tra mỗi 20 phút nếu không đang trong dg)
-      if (ap.doDungeon && currentMode !== 'dg' && !live?.inDg && !overlayBusy && now - state.lastDungeonCheckAt > 20 * 60 * 1000) {
-        const enteredDg = await runDungeonCheck();
-        if (enteredDg) return;
+      // 2b. Sau Dã Tẩu: đi nốt Sát Thủ (≤ 20 lệnh bài/ngày) & thuyền Phong Lăng Độ (game tự xử lý trong chế độ Nhiệm vụ)
+      if (ap.doQuestHelper && ap.doAssassinBoat !== false && questExtrasPending(live, now)) {
+        if (currentMode !== 'quest') {
+          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+            state.lastModeSwitchAt = now;
+            await withStealth(() => switchMode('quest'));
+          }
+        } else {
+          setAction(`Đang chạy Sát Thủ / Thuyền (lệnh bài ${live.lb}, thuyền ${live.boatLeft})`);
+        }
+        return;
       }
-      if (currentMode === 'dg' || live?.inDg) {
-        setAction('Đang đánh Phó bản');
+
+      // 3. Phó bản: dùng chế độ Phó Bản của game (tự vào lần lượt các phó bản còn lượt, hết lượt tự luyện công)
+      if (live?.inDg) {
+        setAction('Đang đánh Phó bản / Boss tuần');
+        return;
+      }
+      if (ap.doDungeon && live?.dgAvailable) {
+        if (currentMode !== 'dg') {
+          if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+            state.lastModeSwitchAt = now;
+            await withStealth(() => switchMode('dg'));
+          }
+        } else {
+          setAction('Đang đi Phó bản (chế độ Phó Bản)');
+        }
         return;
       }
 
       // 4. Boss tuần (kiểm tra mỗi 25 phút nếu còn lượt hoặc chưa nhận rương)
-      const hasWbWork = save?.rw && (!save.rw.wbClaimed || Number(save.rw.wbTries || 0) > 0);
+      const wbInfo = live?.wb;
+      const hasWbWork = Boolean(
+        wbInfo &&
+          (((live.lvl >= 20 || live.reborn > 0) && wbInfo.tries < (live.wbMax || 3)) || (wbInfo.rank && !wbInfo.claimed))
+      );
       if (ap.doWeeklyBoss && hasWbWork && !overlayBusy && now - state.lastWeeklyBossCheckAt > 25 * 60 * 1000) {
         const enteredWb = await runWeeklyBoss(save);
         if (enteredWb) return;
@@ -1251,7 +1321,7 @@
 
   async function checkChristmasEvent() {
     const ap = state.config.autopilot;
-    if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss)) return;
+    if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss || ap.evChristmasTree)) return;
     if (state.christmasBusy || state.exitingGame || !isInGame()) return;
 
     const nowWall = Date.now();
@@ -1322,6 +1392,19 @@
         }
       }
 
+      // 1b. Cây Thông: nhận quà mốc đã mở (chỉ khi bạn đã tự góp đủ Chuông tối thiểu, không tự góp)
+      if (ap.evChristmasTree && canRedeem && s.tree && Array.isArray(s.tree.milestones) && s.tree.contributed >= s.tree.minimum) {
+        const tm = s.tree.milestones.find((e) => e && !e.claimed && s.tree.total >= e.threshold);
+        if (tm) {
+          const act = await bridge.runAction({ action: 'tree-claim', reward: tm.key }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction(`EV Noel: Nhận quà Cây Thông (${tm.name || tm.key})`);
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+      }
+
       // 2. Hộ tống — Nhận Chuông (3 chuyến/ngày)
       if (ap.evChristmasEscort) {
         if (s.run && s.run.slot === slot && sNow >= s.run.ready_at && canRedeem) {
@@ -1382,6 +1465,55 @@
     }
   }
 
+  // ==================== TỰ MỞ HỒNG BAO / ĐẠI HỒNG BAO & NHẬN THÀNH TỰU (API PHẦN THƯỞNG) ====================
+  async function checkRewardsAuto() {
+    const ap = state.config.autopilot;
+    if (!ap.autoRewards || state.rewardsBusy || state.exitingGame || !isInGame()) return;
+    const nowWall = Date.now();
+    if (nowWall < state.rewardsNextAt) return;
+    const bridge = window.__VLM_EXTRAS__;
+    if (!bridge || typeof bridge.getRewardInfo !== 'function') return;
+    if (bridge.busy() || nowWall - state.lastHumanAt < 4000) {
+      state.rewardsNextAt = nowWall + 15000;
+      return;
+    }
+    state.rewardsBusy = true;
+    try {
+      const info = await bridge.getRewardInfo();
+      if (!info || !info.ok) {
+        state.rewardsNextAt = Date.now() + 5 * 60 * 1000;
+        return;
+      }
+      if (info.dhbOpenable) {
+        const r = await bridge.openWallet('dhb');
+        if (r && r.ok) {
+          setAction('Mở Đại Hồng Bao');
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
+      }
+      if (info.hbOpenable) {
+        const r = await bridge.openWallet('hb');
+        if (r && r.ok) {
+          setAction('Mở Hồng Bao');
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
+      }
+      if (info.achReady > 0) {
+        const r = await bridge.claimAchievements();
+        if (r && r.ok) {
+          setAction(`Nhận Thành tựu (${info.achReady})`);
+          state.rewardsNextAt = Date.now() + 4000;
+          return;
+        }
+      }
+      state.rewardsNextAt = Date.now() + 30 * 60 * 1000;
+    } finally {
+      state.rewardsBusy = false;
+    }
+  }
+
   // ==================== MAIN LOOP ====================
   setInterval(() => {
     if (state.exitingGame) return;
@@ -1407,6 +1539,9 @@
     // 5. Hoạt động EV: Giáng Sinh Giang Hồ (nếu bật trong Tuỳ Chọn)
     checkChristmasEvent().catch(() => {});
 
+    // 5b. Tự mở Hồng Bao / nhận Thành tựu
+    checkRewardsAuto().catch(() => {});
+
     // 6. Chạy 1 nhịp AutoPilot v622
     runAutoPilotTick();
   }, 2000);
@@ -1421,7 +1556,9 @@
       const christmasEnabledNow =
         (!prevAp.evChristmasCheckIn && nextAp.evChristmasCheckIn) ||
         (!prevAp.evChristmasEscort && nextAp.evChristmasEscort) ||
-        (!prevAp.evChristmasBoss && nextAp.evChristmasBoss);
+        (!prevAp.evChristmasBoss && nextAp.evChristmasBoss) ||
+        (!prevAp.evChristmasTree && nextAp.evChristmasTree);
+      if (!prevAp.autoRewards && nextAp.autoRewards) state.rewardsNextAt = 0;
       state.config = {
         ...state.config,
         ...nextCfg,

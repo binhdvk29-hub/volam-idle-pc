@@ -160,7 +160,10 @@
       buyQtyQht: 1,           // Số lượng mua mỗi lần tại KTC (1..100)
       evChristmasCheckIn: false, // EV Giáng Sinh: Tự điểm danh & nhận mốc 3/5/7 ngày
       evChristmasEscort: false,  // EV Giáng Sinh: Tự Hộ tống & nhận Chuông (3 chuyến/ngày)
-      evChristmasBoss: false     // EV Giáng Sinh: Tự tham chiến & nhận quà Boss Tuyết Ma (12h & 20h VN)
+      evChristmasBoss: false,    // EV Giáng Sinh: Tự tham chiến & nhận quà Boss Tuyết Ma (12h & 20h VN)
+      evChristmasTree: false,    // EV Giáng Sinh: Tự nhận quà mốc Cây Thông đã mở (không tự góp Chuông)
+      autoRewards: false,        // Tự mở Hồng Bao / Đại Hồng Bao & nhận Thành tựu (Phần thưởng)
+      doAssassinBoat: true       // Sau Dã Tẩu: ở lại chế độ Nhiệm vụ để đi hết Sát Thủ & Phong Lăng Độ
     };
   }
 
