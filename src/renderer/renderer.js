@@ -63,6 +63,9 @@
   const apMainSkill = document.getElementById('apMainSkill');
   const apTargetPriority = document.getElementById('apTargetPriority');
   const apTowerKite = document.getElementById('apTowerKite');
+  const evChristmasCheckIn = document.getElementById('evChristmasCheckIn');
+  const evChristmasEscort = document.getElementById('evChristmasEscort');
+  const evChristmasBoss = document.getElementById('evChristmasBoss');
 
   // Update controls
   const openUpdateBtn = document.getElementById('openUpdateBtn');
@@ -956,6 +959,9 @@
     apMainSkill.value = ap.mainSkillName || '';
     apTargetPriority.value = ap.targetPriority || 'near';
     apTowerKite.value = ap.towerKiteMode || 'auto';
+    evChristmasCheckIn.checked = Boolean(ap.evChristmasCheckIn);
+    evChristmasEscort.checked = Boolean(ap.evChristmasEscort);
+    evChristmasBoss.checked = Boolean(ap.evChristmasBoss);
   }
 
   function collectAutoForm() {
@@ -987,7 +993,10 @@
       farmAlt: Number.isFinite(a) ? a : 0,
       mainSkillName: apMainSkill.value,
       targetPriority: apTargetPriority.value || 'near',
-      towerKiteMode: apTowerKite.value
+      towerKiteMode: apTowerKite.value,
+      evChristmasCheckIn: evChristmasCheckIn.checked,
+      evChristmasEscort: evChristmasEscort.checked,
+      evChristmasBoss: evChristmasBoss.checked
     };
   }
 
@@ -1096,6 +1105,36 @@
       };
       await window.vlmAPI.exportAccountsJson(payload);
     });
+
+    const clearWebCacheBtn = document.getElementById('clearWebCacheBtn');
+    if (clearWebCacheBtn) {
+      clearWebCacheBtn.addEventListener('click', async () => {
+        const confirmed = window.confirm(
+          'Xoá toàn bộ lịch sử web và bộ nhớ đệm (Cache) của tất cả 8 tab?\n\nLưu ý: Tài khoản đã lưu và phiên đăng nhập vẫn được giữ nguyên.'
+        );
+        if (!confirmed) return;
+
+        const origLabel = clearWebCacheBtn.textContent;
+        clearWebCacheBtn.disabled = true;
+        clearWebCacheBtn.textContent = 'Đang xoá...';
+        try {
+          for (const wv of webviewMap.values()) {
+            try {
+              if (typeof wv.clearHistory === 'function') wv.clearHistory();
+            } catch (_) {}
+          }
+          const res = await window.vlmAPI.clearWebCache();
+          clearWebCacheBtn.textContent = res && res.ok ? 'Đã xoá Cache & lịch sử ✓' : 'Xoá thất bại';
+        } catch (_) {
+          clearWebCacheBtn.textContent = 'Xoá thất bại';
+        } finally {
+          setTimeout(() => {
+            clearWebCacheBtn.textContent = origLabel;
+            clearWebCacheBtn.disabled = false;
+          }, 2500);
+        }
+      });
+    }
 
     document.getElementById('importJsonBtn').addEventListener('click', async () => {
       const res = await window.vlmAPI.importAccountsJson();

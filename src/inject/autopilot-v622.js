@@ -46,13 +46,19 @@
         autoBuyQht: false,
         buyQtyTtsp: 1,
         buyQtyTt: 1,
-        buyQtyQht: 1
+        buyQtyQht: 1,
+        evChristmasCheckIn: false,
+        evChristmasEscort: false,
+        evChristmasBoss: false
       }
     },
     // Trạng thái nội bộ
     busy: false,
     exitingGame: false,
     buffBusy: false,
+    christmasBusy: false,
+    christmasNextCheckAt: 0,
+    christmasLastPendingRetryAt: 0,
     antiLagRunning: false,
     antiLagStuckSince: 0,
     antiLagLastKills: null,
@@ -1207,6 +1213,175 @@
     }
   }
 
+  // ==================== HOẠT ĐỘNG EV: GIÁNG SINH GIANG HỒ (API + LẬP LỊCH GIỜ SERVER) ====================
+  function computeNextChristmasDelayMs(s, ap, slot) {
+    const now = Number(s.serverNow) || Date.now();
+    const candidates = [];
+
+    if (Number.isSafeInteger(s.nextDayAt) && s.nextDayAt > now) {
+      candidates.push(s.nextDayAt + 10000);
+    }
+    if (ap.evChristmasEscort && s.run && s.run.slot === slot && Number.isSafeInteger(s.run.ready_at)) {
+      candidates.push(s.run.ready_at + 3000);
+    }
+    if (ap.evChristmasBoss && s.boss) {
+      const round = s.boss.round;
+      if (round && round.phase === 'upcoming' && Number.isSafeInteger(round.startsAt)) {
+        candidates.push(round.startsAt + 3000);
+      }
+      if (round && round.phase === 'active' && !s.boss.escortedToday && s.run && s.run.slot === slot && Number.isSafeInteger(s.run.ready_at)) {
+        candidates.push(s.run.ready_at + 3000);
+      }
+      for (const entry of s.boss.entries || []) {
+        if (!entry || entry.claimed || entry.slot !== slot || entry.phase === 'escaped') continue;
+        if (entry.readyAt > now) {
+          candidates.push(entry.readyAt + 5000);
+        } else if (entry.defeatedAt === null && round && round.id === entry.id && round.phase === 'active') {
+          candidates.push(now + 60000);
+        }
+      }
+    }
+
+    const future = candidates.filter((t) => Number.isFinite(t) && t > now);
+    const baseDelay = future.length ? Math.min(...future) - now : 15 * 60 * 1000;
+    const clamped = Math.min(30 * 60 * 1000, Math.max(15000, baseDelay));
+    const jitter = (Number(state.config.tabIndex) || 0) * 900 + Math.floor(Math.random() * 2500);
+    return clamped + jitter;
+  }
+
+  async function checkChristmasEvent() {
+    const ap = state.config.autopilot;
+    if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss)) return;
+    if (state.christmasBusy || state.exitingGame || !isInGame()) return;
+
+    const nowWall = Date.now();
+    if (nowWall < state.christmasNextCheckAt) return;
+
+    const bridge = window.__VLM_CHRISTMAS__;
+    if (!bridge || typeof bridge.getContext !== 'function') return;
+
+    const ctx = bridge.getContext();
+    if (!ctx.ok || ctx.panelOpen || ctx.rewardBusy) {
+      state.christmasNextCheckAt = nowWall + 15000;
+      return;
+    }
+
+    state.christmasBusy = true;
+    try {
+      if (ctx.hasPending) {
+        if (ctx.pendingSlot === ctx.slot && nowWall - state.christmasLastPendingRetryAt >= 30000) {
+          state.christmasLastPendingRetryAt = nowWall;
+          const retryRes = await bridge.runAction(null, 'christmas-2026', true);
+          if (retryRes && retryRes.ok) {
+            setAction('EV Noel: Đã xác nhận giao dịch chờ');
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+        state.christmasNextCheckAt = Date.now() + 30000;
+        return;
+      }
+
+      const res = await bridge.fetchState();
+      if (!res || !res.ok || !res.state) {
+        state.christmasNextCheckAt = Date.now() + 60000;
+        return;
+      }
+
+      const s = res.state;
+      const slot = res.slot;
+      const sNow = Number(s.serverNow) || Date.now();
+      const enabled = s.phase === 'active';
+      const canRedeem = (enabled || s.phase === 'redeem') && (!s.redeemUntil || sNow < s.redeemUntil);
+
+      if (s.phase === 'closed' || s.phase === 'draft' || s.phase === 'paused') {
+        state.christmasNextCheckAt = Date.now() + 30 * 60 * 1000;
+        return;
+      }
+
+      // 1. Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)
+      if (ap.evChristmasCheckIn) {
+        if (enabled && !s.daily.checked_in && s.wallet.attendance < 14) {
+          const act = await bridge.runAction({ action: 'check-in' }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction('EV Noel: Điểm danh +10 Chuông');
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+        if (canRedeem && Array.isArray(s.milestones)) {
+          const ms = s.milestones.find((e) => e && !e.claimed && s.wallet.attendance >= e.days);
+          if (ms) {
+            const act = await bridge.runAction({ action: 'milestone', days: ms.days }, s.seasonId, false);
+            if (act && act.ok) {
+              setAction(`EV Noel: Nhận mốc ${ms.days} ngày (Thư)`);
+              state.christmasNextCheckAt = Date.now() + 2500;
+              return;
+            }
+          }
+        }
+      }
+
+      // 2. Hộ tống — Nhận Chuông (3 chuyến/ngày)
+      if (ap.evChristmasEscort) {
+        if (s.run && s.run.slot === slot && sNow >= s.run.ready_at && canRedeem) {
+          const act = await bridge.runAction({ action: 'claim', runId: s.run.id }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction('EV Noel: Nhận 20 Chuông Hộ tống');
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+        if (!s.run && enabled && s.daily.runs < 3 && s.wallet.runs_started < 42) {
+          const act = await bridge.runAction({ action: 'start' }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction(`EV Noel: Bắt đầu Hộ tống (${s.daily.runs + 1}/3)`);
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+      }
+
+      // 3. Boss Tuyết Ma (12h & 20h VN)
+      if (ap.evChristmasBoss && s.boss) {
+        const boss = s.boss;
+        const round = boss.round;
+        if (
+          enabled &&
+          round &&
+          round.phase === 'active' &&
+          boss.escortedToday &&
+          sNow + boss.waitMs <= round.endsAt &&
+          !(boss.entries || []).some((e) => e && e.id === round.id)
+        ) {
+          const act = await bridge.runAction({ action: 'boss-join', runId: round.id }, s.seasonId, false);
+          if (act && act.ok) {
+            setAction('EV Noel: Tham chiến Boss Tuyết Ma (5p)');
+            state.christmasNextCheckAt = Date.now() + 2500;
+            return;
+          }
+        }
+        if (canRedeem && Array.isArray(boss.entries)) {
+          const claimable = boss.entries.find(
+            (e) => e && !e.claimed && e.slot === slot && e.readyAt <= sNow && e.defeatedAt !== null
+          );
+          if (claimable) {
+            const act = await bridge.runAction({ action: 'boss-claim', runId: claimable.id }, s.seasonId, false);
+            if (act && act.ok) {
+              setAction('EV Noel: Nhận quà Boss Tuyết Ma (Thư)');
+              state.christmasNextCheckAt = Date.now() + 2500;
+              return;
+            }
+          }
+        }
+      }
+
+      state.christmasNextCheckAt = Date.now() + computeNextChristmasDelayMs(s, ap, slot);
+    } finally {
+      state.christmasBusy = false;
+    }
+  }
+
   // ==================== MAIN LOOP ====================
   setInterval(() => {
     if (state.exitingGame) return;
@@ -1229,7 +1404,10 @@
     // 4. Tự động kiểm tra thời gian & uống Tiên Thảo Lộ / ĐB / Quế Hoa Tửu nếu hết
     checkAutoUseBuffs().catch(() => {});
 
-    // 5. Chạy 1 nhịp AutoPilot v622
+    // 5. Hoạt động EV: Giáng Sinh Giang Hồ (nếu bật trong Tuỳ Chọn)
+    checkChristmasEvent().catch(() => {});
+
+    // 6. Chạy 1 nhịp AutoPilot v622
     runAutoPilotTick();
   }, 2000);
 
@@ -1238,14 +1416,23 @@
     updateConfig(nextCfg) {
       if (!nextCfg) return;
       const prevUltra = Boolean(state.config.ultraLight);
+      const prevAp = state.config.autopilot || {};
+      const nextAp = nextCfg.autopilot || {};
+      const christmasEnabledNow =
+        (!prevAp.evChristmasCheckIn && nextAp.evChristmasCheckIn) ||
+        (!prevAp.evChristmasEscort && nextAp.evChristmasEscort) ||
+        (!prevAp.evChristmasBoss && nextAp.evChristmasBoss);
       state.config = {
         ...state.config,
         ...nextCfg,
         autopilot: {
           ...state.config.autopilot,
-          ...(nextCfg.autopilot || {})
+          ...nextAp
         }
       };
+      if (christmasEnabledNow) {
+        state.christmasNextCheckAt = 0;
+      }
       const prevDprCap = window.__VLM_DPR_CAP__;
       const effectiveMode = state.config.ultraLight ? 'ultra-light' : (state.config.viewMode || 'normal');
       ensureBaseLayoutFix();

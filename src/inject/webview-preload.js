@@ -353,6 +353,133 @@ window.__VLM_GAME_STATE__ = {
   }
 };
 
+window.__VLM_CHRISTMAS__ = {
+  getContext: function () {
+    const auth = window.localGameAuth;
+    const storage = window.localGameStorage;
+    if (!auth || !auth.user || auth.user.id == null || !storage || typeof o === "undefined" || !o || !o.fac || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    if (typeof localTradeApi !== "function") {
+      return { ok: false, reason: "no_api" };
+    }
+    const key = "vltk_christmas_pending:" + auth.user.id + ":" + storage.generation;
+    const rawPending = localStorage.getItem(key);
+    let pendingSlot = null;
+    if (rawPending) {
+      try {
+        const parsed = JSON.parse(rawPending);
+        if (parsed && parsed.payload && Number.isInteger(parsed.payload.slot)) {
+          pendingSlot = parsed.payload.slot;
+        }
+      } catch (_) {}
+    }
+    const modal = document.getElementById("modal");
+    const panelOpen = Boolean(document.getElementById("christmasPanel") && modal && !modal.classList.contains("hidden"));
+    const rewardBusy = Boolean(
+      (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+      (typeof localRewardPending === "function" && localRewardPending()) ||
+      storage.frozen
+    );
+    return {
+      ok: true,
+      slot: m0,
+      accountId: auth.user.id,
+      generation: storage.generation,
+      pendingKey: key,
+      hasPending: Boolean(rawPending),
+      pendingSlot: pendingSlot,
+      panelOpen: panelOpen,
+      rewardBusy: rewardBusy
+    };
+  },
+  fetchState: async function () {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    try {
+      const data = await localTradeApi("/api/events/christmas/state");
+      if (!data || data.seasonId !== "christmas-2026") {
+        return { ok: false, reason: "invalid_state" };
+      }
+      return { ok: true, state: data, slot: ctx.slot, receivedAt: performance.now() };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message ? err.message : err) };
+    }
+  },
+  runAction: async function (actionPayload, seasonId, retryPendingOnly) {
+    const ctx = this.getContext();
+    if (!ctx.ok) return ctx;
+    if (ctx.panelOpen) return { ok: false, reason: "panel_open" };
+    if (ctx.rewardBusy) return { ok: false, reason: "reward_busy" };
+    if (window.__vlmChristmasActionBusy) return { ok: false, reason: "busy" };
+    const key = ctx.pendingKey;
+    const existingRaw = localStorage.getItem(key);
+    let operation = null;
+    if (existingRaw) {
+      if (!retryPendingOnly) return { ok: false, reason: "pending_exists" };
+      try {
+        operation = JSON.parse(existingRaw);
+      } catch (_) {
+        return { ok: false, reason: "pending_corrupt" };
+      }
+      if (!operation || operation.url !== "/api/events/christmas/action" || !operation.payload ||
+          operation.payload.accountId !== ctx.accountId || operation.payload.generation !== ctx.generation ||
+          operation.payload.slot !== ctx.slot || typeof operation.payload.requestId !== "string") {
+        return { ok: false, reason: "pending_mismatch" };
+      }
+    } else {
+      if (retryPendingOnly) return { ok: false, reason: "no_pending" };
+      if (!window.crypto || typeof window.crypto.randomUUID !== "function") {
+        return { ok: false, reason: "no_uuid" };
+      }
+      operation = {
+        url: "/api/events/christmas/action",
+        payload: {
+          ...actionPayload,
+          slot: ctx.slot,
+          accountId: ctx.accountId,
+          generation: ctx.generation,
+          seasonId: seasonId || "christmas-2026",
+          requestId: window.crypto.randomUUID()
+        }
+      };
+      localStorage.setItem(key, JSON.stringify(operation));
+    }
+    window.__vlmChristmasActionBusy = true;
+    let acknowledged = false;
+    try {
+      const result = await localTradeApi(operation.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(operation.payload)
+      });
+      if (!result || result.ok !== true || result.action !== operation.payload.action) {
+        throw Object.assign(new Error("Máy chủ chưa xác nhận kết quả."), { uncertain: true });
+      }
+      acknowledged = true;
+      if (localStorage.getItem(key) === JSON.stringify(operation)) {
+        localStorage.removeItem(key);
+      }
+      return { ok: true, result: result };
+    } catch (err) {
+      if (!err?.uncertain && !acknowledged) {
+        try {
+          if (localStorage.getItem(key) === JSON.stringify(operation)) {
+            localStorage.removeItem(key);
+          }
+        } catch (_) {}
+      }
+      return {
+        ok: false,
+        uncertain: Boolean(err?.uncertain || acknowledged),
+        error: String(err && err.message ? err.message : err)
+      };
+    } finally {
+      window.__vlmChristmasActionBusy = false;
+    }
+  }
+};
+
 var __vlmCaptureScrolls = function (selectors) {
   const saved = [];
   for (const sel of selectors) {

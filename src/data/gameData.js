@@ -157,7 +157,10 @@
       autoBuyQht: false,      // Hết trong hành trang mới tự mua KTC (nếu game mở bán)
       buyQtyTtsp: 1,          // Số lượng mua mỗi lần tại KTC (1..100)
       buyQtyTt: 1,            // Số lượng mua mỗi lần tại KTC (1..100)
-      buyQtyQht: 1            // Số lượng mua mỗi lần tại KTC (1..100)
+      buyQtyQht: 1,           // Số lượng mua mỗi lần tại KTC (1..100)
+      evChristmasCheckIn: false, // EV Giáng Sinh: Tự điểm danh & nhận mốc 3/5/7 ngày
+      evChristmasEscort: false,  // EV Giáng Sinh: Tự Hộ tống & nhận Chuông (3 chuyến/ngày)
+      evChristmasBoss: false     // EV Giáng Sinh: Tự tham chiến & nhận quà Boss Tuyết Ma (12h & 20h VN)
     };
   }
 

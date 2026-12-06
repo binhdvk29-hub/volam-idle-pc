@@ -186,6 +186,38 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('session:clearWebCache', async () => {
+    try {
+      const targets = [session.defaultSession];
+      for (let i = 0; i < 8; i++) {
+        targets.push(session.fromPartition(`persist:tab_${i}`));
+      }
+      for (const s of targets) {
+        await s.clearCache();
+        if (typeof s.clearCodeCaches === 'function') {
+          await s.clearCodeCaches({});
+        }
+        if (typeof s.clearHostResolverCache === 'function') {
+          await s.clearHostResolverCache();
+        }
+        await s.clearStorageData({
+          storages: ['cachestorage', 'shadercache', 'serviceworkers', 'websql', 'filesystem']
+        });
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const wc = mainWindow.webContents;
+        if (wc.navigationHistory && typeof wc.navigationHistory.clear === 'function') {
+          wc.navigationHistory.clear();
+        } else if (typeof wc.clearHistory === 'function') {
+          wc.clearHistory();
+        }
+      }
+      return { ok: true, clearedTabs: 8 };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+
   ipcMain.handle('accounts:exportJson', async (_e, accountsPayload) => {
     const res = await dialog.showSaveDialog(mainWindow, {
       title: 'Lưu danh sách tài khoản (JSON)',

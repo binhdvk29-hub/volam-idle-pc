@@ -83,6 +83,7 @@
       <div class="dialog-toolbar">
         <button id="importJsonBtn" class="btn-gold">Nạp File JSON</button>
         <button id="exportJsonBtn" class="btn-jade">Lưu Ra File JSON</button>
+        <button id="clearWebCacheBtn" class="btn-subtle" title="Xóa lịch sử duyệt web và bộ nhớ đệm (Cache) của tất cả 8 tab; giữ nguyên tài khoản đã lưu">Xoá lịch sử web &amp; Cache</button>
         <span class="hint-text">Chỉ lưu tài khoản mỗi tab (cách ly cookie/localStorage). Bật/Tắt &amp; đăng nhập chọn trực tiếp ở thanh công cụ bên ngoài.</span>
       </div>
       <div id="accountsTableWrap" class="dialog-body scroll-area"></div>
@@ -209,6 +210,16 @@
 
         <div class="note-box">
           Lưu ý: 10 kỹ năng 120 (Đại Thừa Như Lai Chú, Đảo Hư Thiên, Mê Ảnh Tung, Hấp Tinh Yểm, Bế Nguyệt Phất Trần, Ngự Tuyết Ẩn, Hỗn Thiên Khí Công, Ma Âm Phệ Phách, Xuất Ứ Bất Nhiễm, Lưỡng Nghi Chân Khí) là kỹ năng hỗ trợ nên không chọn làm chiêu đánh chính.
+        </div>
+
+        <div class="section-title">Hoạt động EV: Giáng Sinh Giang Hồ (Tự động)</div>
+        <div class="checkbox-grid">
+          <label class="chk"><input type="checkbox" id="evChristmasCheckIn" /> Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)</label>
+          <label class="chk"><input type="checkbox" id="evChristmasEscort" /> Hộ tống — Nhận Chuông (tự chạy &amp; nhận 3 chuyến/ngày)</label>
+          <label class="chk"><input type="checkbox" id="evChristmasBoss" /> Boss Tuyết Ma (12h &amp; 20h VN — tự tham chiến &amp; nhận quà)</label>
+        </div>
+        <div class="buff-cfg-hint">
+          Chạy ngầm qua API sự kiện (không mở cửa sổ, không gián đoạn luyện công). Boss Tuyết Ma yêu cầu nhận thưởng ít nhất 1 chuyến Hộ tống trong ngày — nên bật kèm mục Hộ tống.
         </div>
       </div>
       <div class="dialog-footer">
