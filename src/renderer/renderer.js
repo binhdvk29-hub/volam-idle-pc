@@ -12,6 +12,8 @@
   const telemetryMap = new Map(); // tabIndex -> last telemetry
   const tabPowered = Array(8).fill(false); // Mặc định tắt (chờ Bật Tab / Bật tất cả bên ngoài)
   const tabStartTimers = new Map();
+  const tabStopping = new Set();
+  const tabStopCleanups = new Map();
 
   // DOM refs
   const tabCountSelect = document.getElementById('tabCountSelect');
@@ -193,6 +195,7 @@
           clearTimeout(tabStartTimers.get(idx));
           tabStartTimers.delete(idx);
         }
+        cancelPendingStop(idx);
         tabPowered[idx] = false;
         telemetryMap.delete(idx);
         webviewMap.delete(idx);
@@ -351,6 +354,36 @@
     return Boolean(tabPowered[index]);
   }
 
+  function cancelPendingStop(index) {
+    const cleanup = tabStopCleanups.get(index);
+    if (cleanup) {
+      tabStopCleanups.delete(index);
+      try { cleanup(); } catch (_) {}
+    }
+    tabStopping.delete(index);
+  }
+
+  function finalizeStopTab(index, statusText) {
+    cancelPendingStop(index);
+    if (isTabPowered(index)) return;
+    telemetryMap.delete(index);
+    const wv = webviewMap.get(index);
+    if (wv) {
+      try { wv.stop(); } catch (_) {}
+      try { wv.setAudioMuted(true); } catch (_) {}
+      try {
+        if (typeof wv.loadURL === 'function') wv.loadURL('about:blank');
+        else wv.src = 'about:blank';
+      } catch (_) {
+        wv.src = 'about:blank';
+      }
+    }
+    refreshTabHeaderStatic(index);
+    renderSingleTabBar();
+    const stats = document.getElementById(`stats_${index}`);
+    if (stats) stats.textContent = statusText || 'Đã tắt (Offline)';
+  }
+
   function setTabPower(index, powered) {
     const tab = config.tabs[index];
     if (!tab) return;
@@ -359,13 +392,13 @@
       tabStartTimers.delete(index);
     }
 
-    tabPowered[index] = Boolean(powered);
     const wv = webviewMap.get(index);
-    refreshTabHeaderStatic(index);
-    renderSingleTabBar();
-
-    if (!wv) return;
-    if (tabPowered[index]) {
+    if (powered) {
+      cancelPendingStop(index);
+      tabPowered[index] = true;
+      refreshTabHeaderStatic(index);
+      renderSingleTabBar();
+      if (!wv) return;
       const stats = document.getElementById(`stats_${index}`);
       if (stats) stats.textContent = 'Đang mở & kết nối...';
       const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
@@ -379,17 +412,47 @@
       } else {
         pushConfigToWebview(index);
       }
-    } else {
-      telemetryMap.delete(index);
-      try { wv.stop(); } catch (_) {}
-      try { wv.setAudioMuted(true); } catch (_) {}
-      try {
-        if (typeof wv.loadURL === 'function') wv.loadURL('about:blank');
-        else wv.src = 'about:blank';
-      } catch (_) {
-        wv.src = 'about:blank';
-      }
+      return;
     }
+
+    if (tabStopping.has(index)) return;
+    if (!tabPowered[index]) {
+      finalizeStopTab(index, 'Đã tắt (Offline)');
+      return;
+    }
+
+    tabPowered[index] = false;
+    const curUrl = wv ? (typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '')) : '';
+    if (!wv || !curUrl || curUrl === 'about:blank') {
+      finalizeStopTab(index, 'Đã tắt (Offline)');
+      return;
+    }
+
+    tabStopping.add(index);
+    refreshTabHeaderStatic(index);
+    renderSingleTabBar();
+
+    const onReloadAfterLogout = () => {
+      finalizeStopTab(index, 'Đã tắt (Đã đồng bộ)');
+    };
+    const timer = setTimeout(() => {
+      finalizeStopTab(index, 'Đã tắt (Offline)');
+    }, 12000);
+    wv.addEventListener('did-start-loading', onReloadAfterLogout);
+    tabStopCleanups.set(index, () => {
+      clearTimeout(timer);
+      try { wv.removeEventListener('did-start-loading', onReloadAfterLogout); } catch (_) {}
+    });
+
+    wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.gracefulExitGame()')
+      .then((res) => {
+        if (!res || !res.triggered) {
+          finalizeStopTab(index, 'Đã tắt (Offline)');
+        }
+      })
+      .catch(() => {
+        finalizeStopTab(index, 'Đã tắt (Offline)');
+      });
   }
 
   function startAllTabs() {
@@ -484,10 +547,11 @@
   function refreshTabHeaderStatic(index) {
     const tab = config.tabs[index];
     const powered = isTabPowered(index);
+    const stopping = tabStopping.has(index);
     const powerOnBtn = document.getElementById(`powerOnBtn_${index}`);
     if (powerOnBtn) powerOnBtn.classList.toggle('active', powered);
     const powerOffBtn = document.getElementById(`powerOffBtn_${index}`);
-    if (powerOffBtn) powerOffBtn.classList.toggle('active', !powered);
+    if (powerOffBtn) powerOffBtn.classList.toggle('active', !powered || stopping);
 
     const autoBtn = document.getElementById(`autoBtn_${index}`);
     if (autoBtn) {
@@ -502,7 +566,7 @@
     const card = webviewGrid.querySelector(`.tab-card[data-index="${index}"]`);
     if (card) {
       card.classList.toggle('is-ultra-light', Boolean(tab.ultraLight));
-      card.classList.toggle('is-stopped', !powered);
+      card.classList.toggle('is-stopped', !powered && !stopping);
     }
     const overlay = document.getElementById(`ultraOverlay_${index}`);
     if (overlay) {
@@ -510,7 +574,7 @@
     }
     const stoppedOverlay = document.getElementById(`stoppedOverlay_${index}`);
     if (stoppedOverlay) {
-      stoppedOverlay.classList.toggle('hidden', powered);
+      stoppedOverlay.classList.toggle('hidden', powered || stopping);
     }
     const stoppedTitle = document.getElementById(`stoppedTitle_${index}`);
     if (stoppedTitle) {
@@ -523,7 +587,10 @@
         : 'Tab đang tắt • Bấm Bật Tab để mở game';
     }
 
-    if (!powered) {
+    if (stopping) {
+      const stats = document.getElementById(`stats_${index}`);
+      if (stats) stats.textContent = 'Đang đồng bộ & thoát game...';
+    } else if (!powered) {
       const dot = document.getElementById(`dot_${index}`);
       const title = document.getElementById(`title_${index}`);
       const stats = document.getElementById(`stats_${index}`);

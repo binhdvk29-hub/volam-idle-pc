@@ -51,6 +51,7 @@
     },
     // Trạng thái nội bộ
     busy: false,
+    exitingGame: false,
     buffBusy: false,
     antiLagRunning: false,
     antiLagStuckSince: 0,
@@ -346,12 +347,12 @@
   });
 
   function checkIdleAutoClose() {
-    if (state.busy) return;
+    if (state.busy || state.exitingGame) return;
     const idleSec = Number(state.config.autopilot.autoCloseIdleSec) || 12;
     if (idleSec <= 0) return;
     if (Date.now() - state.lastHumanAt < idleSec * 1000) return;
 
-    // Đóng modal / menu đang mở
+    // Đóng modal / menu đang mở (không tự bật full màn hình / thu gọn panel theo thời gian)
     const modal = document.getElementById('modal');
     if (modal && !modal.classList.contains('hidden')) {
       const mClose = document.getElementById('mClose');
@@ -368,15 +369,92 @@
     if (mswMenu && !mswMenu.classList.contains('hidden')) {
       mswMenu.classList.add('hidden');
     }
+  }
 
-    // Thu gọn #panel nếu đang bung che sân đấu
-    const panel = document.getElementById('panel');
+  function syncFullscreenMode(ultraOn, prevUltraOn) {
     const compactBtn = document.getElementById('compactBtn');
-    if (panel && compactBtn && isVisible(panel)) {
-      const rect = panel.getBoundingClientRect();
-      if (rect.height > 180 && !panel.classList.contains('compact') && !panel.classList.contains('collapsed')) {
+    if (!compactBtn || !isInGame() || state.exitingGame) return;
+    const isCompact = document.body.classList.contains('compact');
+    if (ultraOn) {
+      if (!isCompact) {
         safeClick(compactBtn);
       }
+      closeAllOverlays();
+    } else if (prevUltraOn === true && isCompact) {
+      safeClick(compactBtn);
+    }
+  }
+
+  async function gracefulExitGame() {
+    if (state.exitingGame) return { triggered: true, already: true };
+    const csOut = document.getElementById('csOut');
+    const onCharSelect = isVisible(csOut);
+    if (!isInGame() && !onCharSelect) {
+      return { triggered: false };
+    }
+
+    state.exitingGame = true;
+    state.busy = true;
+    const waitForEl = async (selector, timeoutMs = 1500) => {
+      const endAt = Date.now() + timeoutMs;
+      while (Date.now() < endAt) {
+        const el = document.querySelector(selector);
+        if (el && isVisible(el)) return el;
+        await sleep(80);
+      }
+      return null;
+    };
+
+    try {
+      setAction('Đang đồng bộ & thoát game...');
+      if (onCharSelect) {
+        safeClick(csOut);
+      } else {
+        const existingConfirm = document.getElementById('loY');
+        if (!isVisible(existingConfirm)) {
+          const modal = document.getElementById('modal');
+          if (modal && !modal.classList.contains('hidden')) {
+            const mClose = document.getElementById('mClose');
+            if (mClose) safeClick(mClose);
+            else modal.classList.add('hidden');
+            await sleep(100);
+          }
+
+          let logoutBtn = document.getElementById('bLogout');
+          if (!isVisible(logoutBtn)) {
+            if (document.body.classList.contains('compact')) {
+              const compactBtn = document.getElementById('compactBtn');
+              if (compactBtn) {
+                safeClick(compactBtn);
+                await sleep(150);
+              }
+            }
+            const u20Sys = document.querySelector('#u20menu button[data-u="more"]');
+            const classicSys = document.querySelector('#tabs button[data-t="more"]');
+            const sysBtn = isVisible(u20Sys) ? u20Sys : (isVisible(classicSys) ? classicSys : (u20Sys || classicSys));
+            if (sysBtn) {
+              safeClick(sysBtn);
+              logoutBtn = await waitForEl('#bLogout', 1500);
+            }
+          }
+          if (isVisible(logoutBtn)) {
+            safeClick(logoutBtn);
+          }
+        }
+      }
+
+      const confirmBtn = await waitForEl('#loY', 1500);
+      if (confirmBtn) {
+        safeClick(confirmBtn);
+        return { triggered: true, clickedConfirm: true };
+      }
+      state.exitingGame = false;
+      state.busy = false;
+      return { triggered: false, reason: 'confirm_not_found' };
+    } catch (err) {
+      state.exitingGame = false;
+      state.busy = false;
+      return { triggered: false, reason: String(err) };
     }
   }
 
@@ -1077,14 +1155,19 @@
 
   // ==================== MAIN LOOP ====================
   setInterval(() => {
+    if (state.exitingGame) return;
+
     // 1. Xử lý các màn hình trước khi vào game
     if (handleLoadingScreen()) return;
     if (handleTabLock()) return;
     if (handleAccountGate()) return;
     if (handleCharSelect()) return;
 
-    // 2. Trong game: tự đóng modal/panel khi rảnh > 12s
+    // 2. Trong game: tự đóng modal/menu khi rảnh (không tự bật full màn hình)
     checkIdleAutoClose();
+    if (state.config.ultraLight && isInGame() && !state.busy && !document.body.classList.contains('compact')) {
+      syncFullscreenMode(true, true);
+    }
 
     // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
     checkAntiLagCorner();
@@ -1100,6 +1183,7 @@
   window.__VLM_PC_BRIDGE__ = {
     updateConfig(nextCfg) {
       if (!nextCfg) return;
+      const prevUltra = Boolean(state.config.ultraLight);
       state.config = {
         ...state.config,
         ...nextCfg,
@@ -1112,6 +1196,7 @@
       const effectiveMode = state.config.ultraLight ? 'ultra-light' : (state.config.viewMode || 'normal');
       ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
+      syncFullscreenMode(Boolean(state.config.ultraLight), prevUltra);
       window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight || state.config.isHiddenTab);
       window.__VLM_DPR_CAP__ = Number(state.config.dprCap) || 1;
       if (prevDprCap !== window.__VLM_DPR_CAP__) {
@@ -1127,6 +1212,9 @@
     },
     getStatus() {
       return readTelemetry();
+    },
+    gracefulExitGame() {
+      return gracefulExitGame();
     },
     triggerQuickAction(actionName) {
       if (actionName === 'sell') safeClick(document.getElementById('bSellTown'));
