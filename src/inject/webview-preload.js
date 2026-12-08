@@ -419,6 +419,13 @@ window.__VLM_EXTRAS__ = {
       return true;
     }
   },
+  inCombatInstance: function () {
+    try {
+      return Boolean(typeof l !== "undefined" && l && (l.tower || l.dg || l.battlefield));
+    } catch (_) {
+      return false;
+    }
+  },
   getRewardInfo: async function () {
     if (!this.ready()) return { ok: false, reason: "not_ready" };
     try {
@@ -447,7 +454,7 @@ window.__VLM_EXTRAS__ = {
     };
   },
   openWallet: async function (kind) {
-    if (!this.ready() || this.busy()) return { ok: false, reason: "busy" };
+    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
     try {
       const r = await localRewardAction("/api/reward-wallet/open", { slot: m0, kind: kind, all: true });
       return { ok: Boolean(r && r.ok !== false) };
@@ -456,7 +463,7 @@ window.__VLM_EXTRAS__ = {
     }
   },
   claimAchievements: async function () {
-    if (!this.ready() || this.busy()) return { ok: false, reason: "busy" };
+    if (!this.ready() || this.busy() || this.inCombatInstance()) return { ok: false, reason: "busy" };
     try {
       const r = await localRewardAction("/api/reward-wallet/claim", { slot: m0, mode: "achievement" });
       return { ok: Boolean(r && r.ok !== false) };

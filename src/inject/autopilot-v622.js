@@ -80,6 +80,10 @@
     loadingStuckSince: 0,
     loadingRetryCount: 0,
     loadingLastRetryAt: 0,
+    rewardBlockerSince: 0,
+    rewardRetryClickAt: 0,
+    rewardRetryClicks: 0,
+    rewardBlockerWarn: '',
     lastLoginSubmitAt: 0,
     loginBlockedReason: '',
     lastDailyGiftAt: 0,
@@ -499,16 +503,63 @@
     }
   }
 
+  const REWARD_BLOCKER_DEADLOCK_PATTERNS = [
+    'Nhân vật đã thay đổi trong lúc nhận thưởng',
+    'Tài khoản, nhân vật hoặc dữ liệu đã thay đổi',
+    'Tài khoản đã đổi trong lúc nhận thưởng',
+    'Save đã thay đổi ở nơi khác',
+    'Nhân vật chưa có hồ sơ máy chủ'
+  ];
+  const REWARD_BLOCKER_ALL_PATTERNS = REWARD_BLOCKER_DEADLOCK_PATTERNS.concat([
+    'Giao dịch chưa xác nhận',
+    'Đang xác nhận lại giao dịch',
+    'Save phần thưởng chưa đồng bộ'
+  ]);
+
+  function findRewardBlocker() {
+    const retryBtn = document.getElementById('localRewardRetry');
+    if (retryBtn && isVisible(retryBtn)) {
+      const ov = retryBtn.parentElement?.parentElement || retryBtn.parentElement || retryBtn;
+      const text = ov?.textContent || '';
+      const isDeadlock = REWARD_BLOCKER_DEADLOCK_PATTERNS.some((p) => text.includes(p));
+      return { overlay: ov, retryBtn, text, isDeadlock };
+    }
+    if (document.body && document.body.children) {
+      for (let i = document.body.children.length - 1; i >= 0; i--) {
+        const ch = document.body.children[i];
+        if (!ch || ch.tagName !== 'DIV' || !isVisible(ch)) continue;
+        let zi = '';
+        try { zi = (ch.style && ch.style.zIndex) || window.getComputedStyle(ch).zIndex || ''; } catch (_) {}
+        if (String(zi) === '2147483647') {
+          const text = ch.textContent || '';
+          if (REWARD_BLOCKER_ALL_PATTERNS.some((p) => text.includes(p))) {
+            const btn = ch.querySelector ? ch.querySelector('#localRewardRetry') : null;
+            const isDeadlock = REWARD_BLOCKER_DEADLOCK_PATTERNS.some((p) => text.includes(p));
+            return { overlay: ch, retryBtn: btn, text, isDeadlock };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function isInGame() {
+    if (findRewardBlocker()) return false;
+    const sessionNotice = document.getElementById('sessionEndedNotice');
+    if (sessionNotice && isVisible(sessionNotice)) return false;
+    const eqNotice = document.getElementById('equipmentRecoveryNotice');
+    if (eqNotice && isVisible(eqNotice)) return false;
     const app = document.getElementById('app');
     const loading = document.getElementById('appLoading');
     const gate = document.getElementById('accountGate');
     const csel = document.getElementById('csel');
+    const tabLock = document.getElementById('tabLockBox');
     const heroName = document.getElementById('heroName');
     const loadingHidden = !loading || loading.hidden || !isVisible(loading);
     const gateHidden = !gate || !isVisible(gate);
     const cselHidden = !csel || !isVisible(csel);
-    return Boolean(app && loadingHidden && gateHidden && cselHidden && heroName && heroName.textContent.trim().length > 0);
+    const tabLockHidden = !tabLock || !isVisible(tabLock);
+    return Boolean(app && loadingHidden && gateHidden && cselHidden && tabLockHidden && heroName && heroName.textContent.trim().length > 0);
   }
 
   function readBuffState(save) {
@@ -564,10 +615,11 @@
 
   function buildWarnings(live) {
     const warns = [];
+    if (state.rewardBlockerWarn) warns.push(state.rewardBlockerWarn);
     if (!live) return warns;
     if (live.lvl >= 200 && live.reborn < 10) warns.push('Cấp 200: nên Chuyển sinh');
     if (live.invMax > 0 && live.invCount >= live.invMax) warns.push('Hành trang đầy');
-    if (live.pendingTx) warns.push('Giao dịch chờ xác nhận');
+    if (live.pendingTx && !state.rewardBlockerWarn) warns.push('Giao dịch chờ xác nhận');
     if (state.loginBlockedReason) warns.push(state.loginBlockedReason);
     return warns;
   }
@@ -688,6 +740,91 @@
         }
       }
     }
+    return true;
+  }
+
+  function handleRewardBlocker() {
+    const blocker = findRewardBlocker();
+    if (!blocker) {
+      state.rewardBlockerSince = 0;
+      state.rewardRetryClickAt = 0;
+      state.rewardRetryClicks = 0;
+      state.rewardBlockerWarn = '';
+      return false;
+    }
+
+    const now = Date.now();
+    if (!state.rewardBlockerSince) {
+      state.rewardBlockerSince = now;
+      state.rewardRetryClickAt = 0;
+      state.rewardRetryClicks = 0;
+    }
+    const elapsed = now - state.rewardBlockerSince;
+
+    let cnt = 0;
+    let winStart = 0;
+    let lastRelAt = 0;
+    try {
+      cnt = parseInt(sessionStorage.getItem('__vlm_rw_reload_cnt') || '0', 10) || 0;
+      winStart = parseInt(sessionStorage.getItem('__vlm_rw_reload_win_start') || '0', 10) || 0;
+      lastRelAt = parseInt(sessionStorage.getItem('__vlm_rw_reload_at') || '0', 10) || 0;
+    } catch (_) {}
+
+    if (!winStart || now - winStart > 600000) {
+      winStart = now;
+      cnt = 0;
+    }
+
+    if (cnt >= 3) {
+      state.rewardBlockerWarn = 'Khóa giao dịch lặp 3 lần/10p — tạm dừng tự reload';
+      setAction(state.rewardBlockerWarn);
+      return true;
+    }
+
+    const recordReload = () => {
+      try {
+        sessionStorage.setItem('__vlm_rw_reload_cnt', String(cnt + 1));
+        sessionStorage.setItem('__vlm_rw_reload_at', String(now));
+        sessionStorage.setItem('__vlm_rw_reload_win_start', String(winStart));
+      } catch (_) {}
+      state.rewardBlockerSince = 0;
+      state.rewardRetryClickAt = 0;
+      state.rewardRetryClicks = 0;
+      state.rewardBlockerWarn = '';
+    };
+
+    if (blocker.isDeadlock) {
+      const backoffMs = cnt === 0 ? 10000 : (cnt === 1 ? 30000 : 60000);
+      const waitMs = Math.max(backoffMs, 10000);
+      const sinceLastRel = lastRelAt ? (now - lastRelAt) : waitMs;
+      if (elapsed >= waitMs && sinceLastRel >= backoffMs) {
+        recordReload();
+        setAction('Lỗi khóa giao dịch — đang tự tải lại tab...');
+        try { location.reload(); } catch (_) {}
+        return true;
+      }
+      const remMs = Math.max(waitMs - elapsed, lastRelAt ? Math.max(0, backoffMs - sinceLastRel) : 0);
+      const remSec = Math.max(1, Math.ceil(remMs / 1000));
+      state.rewardBlockerWarn = `Khóa giao dịch — tự reload sau ${remSec}s`;
+      setAction(state.rewardBlockerWarn);
+      return true;
+    }
+
+    if (elapsed >= 90000 && (!lastRelAt || now - lastRelAt >= 15000)) {
+      recordReload();
+      setAction('Giao dịch chưa xác nhận quá 90s — đang tự tải lại tab...');
+      try { location.reload(); } catch (_) {}
+      return true;
+    }
+
+    if (blocker.retryBtn && isVisible(blocker.retryBtn) && now - state.rewardRetryClickAt >= 8000) {
+      state.rewardRetryClickAt = now;
+      state.rewardRetryClicks += 1;
+      setAction(`Tự bấm [Thử xác nhận lại] (lần ${state.rewardRetryClicks})`);
+      safeClick(blocker.retryBtn);
+    }
+
+    state.rewardBlockerWarn = `Giao dịch chờ xác nhận (${Math.floor(elapsed / 1000)}s/90s)`;
     return true;
   }
 
@@ -1473,6 +1610,10 @@
     if (nowWall < state.rewardsNextAt) return;
     const bridge = window.__VLM_EXTRAS__;
     if (!bridge || typeof bridge.getRewardInfo !== 'function') return;
+    if (typeof bridge.inCombatInstance === 'function' && bridge.inCombatInstance()) {
+      state.rewardsNextAt = nowWall + 30000;
+      return;
+    }
     if (bridge.busy() || nowWall - state.lastHumanAt < 4000) {
       state.rewardsNextAt = nowWall + 15000;
       return;
@@ -1517,6 +1658,9 @@
   // ==================== MAIN LOOP ====================
   setInterval(() => {
     if (state.exitingGame) return;
+
+    // 0. Xử lý màn hình khóa giao dịch (#localRewardRetry / deadlock) trước mọi bước khác
+    if (handleRewardBlocker()) return;
 
     // 1. Xử lý các màn hình trước khi vào game
     if (handleLoadingScreen()) return;
