@@ -89,6 +89,9 @@
     lastDailyGiftAt: 0,
     lastDungeonCheckAt: 0,
     lastWeeklyBossCheckAt: 0,
+    wbRetryWaitUntil: 0,
+    wbFailCount: 0,
+    inWeeklyBoss: false,
     lastMapCheckAt: 0,
     lastModeSwitchAt: 0,
     lastSellAt: 0,
@@ -105,6 +108,7 @@
 
   function getEffectiveFpsLimit() {
     if (state.antiLagRunning) return 30;
+    if (state.inWeeklyBoss) return 30;
     if (state.config.ultraLight) return 1.5;
     if (state.config.isHiddenTab) return 12;
     return Number(state.config.fpsLimit) || 60;
@@ -1156,6 +1160,11 @@
     if (state.busy || state.antiLagRunning || !isInGame()) return;
 
     const save = readSaveState()?.save || null;
+    const live = readLiveGameState(save);
+    if (live?.inWb || live?.inDg) {
+      resetAntiLagTracker();
+      return;
+    }
     const townBar = document.getElementById('townBar');
     if (townBar && isVisible(townBar)) {
       resetAntiLagTracker();
@@ -1222,7 +1231,18 @@
       const now = Date.now();
       const overlayBusy = isUserBusyWithOverlay();
 
+      state.inWeeklyBoss = Boolean(live?.inWb);
       ensureAutoCombatEnabled();
+
+      // Ưu tiên cao nhất khi đang trong trận Boss tuần (75s): giữ Auto đánh liên tục, không chạy thao tác khác làm gián đoạn
+      if (live?.inWb) {
+        resetAntiLagTracker();
+        state.wbFailCount = 0;
+        const elap = Math.floor(Number(live.wbElapsed) || 0);
+        const lim = Math.round(Number(live.wbLimit) || 75);
+        setAction(`Đang đánh Boss tuần (${elap}/${lim}s — full DPS)`);
+        return;
+      }
 
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món
       if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 && now - state.lastSellAt > 120000) {
@@ -1285,15 +1305,72 @@
         return;
       }
 
-      // 4. Boss tuần (kiểm tra mỗi 25 phút nếu còn lượt hoặc chưa nhận rương)
+      // 4. Boss tuần: đánh đủ lượt (rời Tháp nếu cần, không nhảy sang Tháp giữa các lượt, boost FPS đủ 75s)
       const wbInfo = live?.wb;
-      const hasWbWork = Boolean(
-        wbInfo &&
-          (((live.lvl >= 20 || live.reborn > 0) && wbInfo.tries < (live.wbMax || 3)) || (wbInfo.rank && !wbInfo.claimed))
+      const wbCap = live?.wbMax || 3;
+      const hasWbTriesLeft = Boolean(
+        wbInfo && (live.lvl >= 20 || live.reborn > 0) && wbInfo.tries < wbCap
       );
-      if (ap.doWeeklyBoss && hasWbWork && !overlayBusy && now - state.lastWeeklyBossCheckAt > 25 * 60 * 1000) {
-        const enteredWb = await runWeeklyBoss(save);
-        if (enteredWb) return;
+      const hasWbClaim = Boolean(wbInfo && wbInfo.rank && !wbInfo.claimed);
+
+      if (!ap.doWeeklyBoss || (!hasWbTriesLeft && !hasWbClaim)) {
+        if (!hasWbTriesLeft && !hasWbClaim) state.wbFailCount = 0;
+      } else {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (hasWbClaim) {
+          if (actions && typeof actions.claimWeeklyBoss === 'function') {
+            const clRes = actions.claimWeeklyBoss();
+            if (clRes && clRes.claimed) {
+              setAction(`Nhận rương Boss tuần (Hạng ${clRes.rank})`);
+            }
+          } else if (!overlayBusy && now - state.lastWeeklyBossCheckAt > 60000) {
+            await runWeeklyBoss(save);
+          }
+        }
+        if (hasWbTriesLeft && !live.inDg && !live.inBattlefield) {
+          if (now < state.lastWeeklyBossCheckAt && state.wbFailCount >= 3) {
+            // Quá 3 lần vào thất bại liên tiếp -> tạm nhả để tránh kẹt vòng lặp
+          } else if (now < state.wbRetryWaitUntil) {
+            setAction(`Boss tuần: chuẩn bị lượt ${wbInfo.tries + 1}/${wbCap}...`);
+            return;
+          } else if (live.dead || (live.town && (live.tpCd || 0) > 0)) {
+            state.wbRetryWaitUntil = now + 3000;
+            setAction('Boss tuần: chờ hồi phục / Thổ Địa Phù...');
+            return;
+          } else if (live.inTower) {
+            if (actions && typeof actions.exitTowerForWb === 'function') {
+              actions.exitTowerForWb();
+            } else if (!overlayBusy) {
+              await withStealth(() => switchMode('farm'));
+            }
+            state.wbRetryWaitUntil = now + 2000;
+            setAction('Rời Tháp tạm để đánh đủ lượt Boss tuần');
+            return;
+          } else {
+            resetAntiLagTracker();
+            let entered = false;
+            if (actions && typeof actions.challengeWeeklyBoss === 'function') {
+              const chRes = actions.challengeWeeklyBoss();
+              entered = Boolean(chRes && chRes.challenged);
+            } else if (!overlayBusy) {
+              entered = await runWeeklyBoss(save);
+            }
+            if (entered) {
+              state.inWeeklyBoss = true;
+              state.wbFailCount = 0;
+              state.wbRetryWaitUntil = now + 5000;
+              setAction(`Khiêu chiến Boss tuần (${wbInfo.tries + 1}/${wbCap})`);
+              return;
+            }
+            state.wbFailCount = (state.wbFailCount || 0) + 1;
+            if (state.wbFailCount < 3) {
+              state.wbRetryWaitUntil = now + 5000;
+              setAction(`Boss tuần: thử lại lượt ${wbInfo.tries + 1}/${wbCap}...`);
+              return;
+            }
+            state.lastWeeklyBossCheckAt = now + 5 * 60 * 1000;
+          }
+        }
       }
 
       // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp
@@ -1350,6 +1427,7 @@
     const ap = state.config.autopilot;
     const anyActive = ap.autoUseTtsp || ap.autoUseTt || ap.autoUseQht || ap.autoBuyTtsp || ap.autoBuyTt || ap.autoBuyQht;
     if (!anyActive || state.buffBusy) return;
+    if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
     if (!isInGame()) return;
     const bridge = window.__VLM_GAME_BUFFS__;
     if (!bridge || typeof bridge.getState !== 'function' || typeof bridge.useBuffBottle !== 'function') return;
@@ -1459,6 +1537,7 @@
   async function checkChristmasEvent() {
     const ap = state.config.autopilot;
     if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss || ap.evChristmasTree)) return;
+    if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
     if (state.christmasBusy || state.exitingGame || !isInGame()) return;
 
     const nowWall = Date.now();
@@ -1606,6 +1685,7 @@
   async function checkRewardsAuto() {
     const ap = state.config.autopilot;
     if (!ap.autoRewards || state.rewardsBusy || state.exitingGame || !isInGame()) return;
+    if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
     const nowWall = Date.now();
     if (nowWall < state.rewardsNextAt) return;
     const bridge = window.__VLM_EXTRAS__;
@@ -1667,6 +1747,8 @@
     if (handleTabLock()) return;
     if (handleAccountGate()) return;
     if (handleCharSelect()) return;
+
+    state.inWeeklyBoss = Boolean(readLiveGameState(null)?.inWb);
 
     // 2. Trong game: tự đóng modal/menu khi rảnh (không tự bật full màn hình)
     checkIdleAutoClose();

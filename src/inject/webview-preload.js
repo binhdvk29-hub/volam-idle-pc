@@ -373,14 +373,30 @@ window.__VLM_GAME_STATE__ = {
     const invCount = Array.isArray(o.inv) ? o.inv.length : 0;
     const invMax = safe(function () { return typeof INV_MAX === "number" ? INV_MAX : 0; }, 0);
     const pendingTx = safe(function () { return typeof localRewardPending === "function" && !!localRewardPending(); }, false);
+    const deadNow = Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || l.trongThuong));
+    const inWbNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "wb");
+    const inBattleNow = Boolean(typeof l !== "undefined" && l && l.battlefield);
+    const tpCdNow = (typeof l !== "undefined" && l && typeof l.tpCd === "number") ? l.tpCd : 0;
+    const wbCanChallenge = safe(function () {
+      return typeof d2 === "function" && !d2() && !(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0) &&
+        !(typeof l !== "undefined" && l && l.battlefield) &&
+        (o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0)) &&
+        typeof I1 === "function" && (I1().wbTries | 0) < (typeof qe === "number" ? qe : 3);
+    }, false);
     return {
       mode: o.mode || "farm",
       zone: curZone,
       alt: curAlt,
       town: Boolean(typeof l !== "undefined" && l && l.town),
+      dead: deadNow,
       inDg: Boolean(typeof l !== "undefined" && l && l.dg),
+      inWb: inWbNow,
+      wbElapsed: inWbNow ? (Number(l.dg.t) || 0) : 0,
+      wbLimit: inWbNow ? (Number(l.dg.limit) || 75) : 75,
       inTower: Boolean(typeof l !== "undefined" && l && l.tower),
       inSat: Boolean(typeof l !== "undefined" && l && l.sat),
+      inBattlefield: inBattleNow,
+      tpCd: tpCdNow,
       dtToday: dtToday,
       dtLimit: dtLimit,
       lvl: o.lvl | 0,
@@ -391,11 +407,66 @@ window.__VLM_GAME_STATE__ = {
       dgAvailable: dgAvailable,
       wb: wb,
       wbMax: wbMax,
+      wbCanChallenge: wbCanChallenge,
       invCount: invCount,
       invMax: invMax,
       pendingTx: pendingTx,
       kps: Number(o.kps) || 0
     };
+  }
+};
+
+window.__VLM_GAME_ACTIONS__ = {
+  exitTowerForWb: function () {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    try {
+      if (o.mode === "tower" && typeof rg === "function") {
+        rg("farm");
+      }
+      if (typeof l !== "undefined" && l && l.tower && typeof Cs === "function") {
+        Cs(false);
+      }
+      if (typeof V === "function") V();
+      return { ok: true, exited: !(typeof l !== "undefined" && l && l.tower) };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  claimWeeklyBoss: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof I1 !== "function" || typeof Pu !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const r = I1();
+      if (r && r.wbRank && !r.wbClaimed) {
+        Pu();
+        return { ok: true, claimed: true, rank: r.wbRank };
+      }
+      return { ok: true, claimed: false };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  challengeWeeklyBoss: function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof d2 !== "function" || typeof wu !== "function" || typeof I1 !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      const r = I1();
+      const cap = typeof qe === "number" ? qe : 3;
+      const lvlOk = o.lvl >= 20 || (typeof Q === "function" && Q().stat && Q().stat.reborn > 0);
+      const tpBlocked = Boolean(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0);
+      const inBf = Boolean(typeof l !== "undefined" && l && l.battlefield);
+      if (!d2() && !tpBlocked && !inBf && lvlOk && r && (r.wbTries | 0) < cap) {
+        wu();
+        return { ok: true, challenged: true };
+      }
+      return { ok: true, challenged: false };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
   }
 };
 
