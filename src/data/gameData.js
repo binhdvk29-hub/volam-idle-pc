@@ -8,6 +8,8 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   const GAME_URL = 'https://volamidle.vn/';
 
+  const FARM_MAP_AUTO_TOKEN = '__AUTO_LEVEL__';
+
   // Toàn bộ 39 Bản đồ Luyện công (zoneIndex, altIndex)
   const FARM_MAPS = [
     { zone: 0, alt: 0, name: 'Dược Vương Cốc', levelRange: 'Cấp 1–10', type: 'Chính' },
@@ -129,6 +131,12 @@
     ...SKILLS_90.map(s => ({ ...s, tier: '90' }))
   ];
 
+  function resolveTrainingMapForLevel(level) {
+    const lvl = Math.max(1, Math.floor(Number(level) || 1));
+    const targetZone = Math.min(19, Math.max(0, Math.floor(lvl / 10)));
+    return FARM_MAPS.find((m) => m.zone === targetZone && m.alt === 0) || FARM_MAPS[0];
+  }
+
   function createDefaultAutopilotConfig() {
     return {
       enabled: false,
@@ -139,6 +147,7 @@
       doDungeon: true,        // Phó bản (dg)
       doWeeklyBoss: true,     // Boss tuần (wb)
       afterDailyMode: 'farm', // 'farm' | 'tower'
+      farmAutoByLevel: false, // Tự động chọn map luyện công chính theo cấp độ (cứ 10 cấp tăng 1 map 0..19)
       farmZone: 0,
       farmAlt: 0,
       mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
@@ -183,11 +192,13 @@
 
   return {
     GAME_URL,
+    FARM_MAP_AUTO_TOKEN,
     FARM_MAPS,
     SKILLS_120,
     SKILLS_150,
     SKILLS_90,
     ALL_ATTACK_SKILLS,
+    resolveTrainingMapForLevel,
     createDefaultAutopilotConfig,
     createDefaultTab
   };

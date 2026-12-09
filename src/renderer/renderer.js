@@ -122,6 +122,11 @@
     renderAutoTabStrip();
 
     apFarmMap.innerHTML = '';
+    const autoLevelOpt = document.createElement('option');
+    autoLevelOpt.value = GAME_DATA.FARM_MAP_AUTO_TOKEN;
+    autoLevelOpt.textContent = '🔄 Tự đổi theo cấp (map chính theo cấp)';
+    apFarmMap.appendChild(autoLevelOpt);
+
     GAME_DATA.FARM_MAPS.forEach((m) => {
       const opt = document.createElement('option');
       opt.value = `${m.zone}:${m.alt}`;
@@ -960,7 +965,9 @@
     apDungeon.checked = ap.doDungeon !== false;
     apWeeklyBoss.checked = ap.doWeeklyBoss !== false;
     apAfterDaily.value = ap.afterDailyMode || 'farm';
-    apFarmMap.value = `${ap.farmZone || 0}:${ap.farmAlt || 0}`;
+    apFarmMap.value = ap.farmAutoByLevel
+      ? GAME_DATA.FARM_MAP_AUTO_TOKEN
+      : `${ap.farmZone || 0}:${ap.farmAlt || 0}`;
     apMainSkill.value = ap.mainSkillName || '';
     apTargetPriority.value = ap.targetPriority || 'near';
     apTowerKite.value = ap.towerKiteMode || 'auto';
@@ -973,7 +980,11 @@
   }
 
   function collectAutoForm() {
-    const [z, a] = (apFarmMap.value || '0:0').split(':').map(Number);
+    const isAutoLevel = apFarmMap.value === GAME_DATA.FARM_MAP_AUTO_TOKEN;
+    const prevAp = config.tabs[activeAutoModalTab]?.autopilot || {};
+    const [parsedZ, parsedA] = (apFarmMap.value || '0:0').split(':').map(Number);
+    const farmZone = isAutoLevel ? (Number(prevAp.farmZone) || 0) : (Number.isFinite(parsedZ) ? parsedZ : 0);
+    const farmAlt = isAutoLevel ? (Number(prevAp.farmAlt) || 0) : (Number.isFinite(parsedA) ? parsedA : 0);
     const clampQty = (el) => Math.min(100, Math.max(1, Math.floor(Number(el.value) || 1)));
     return {
       enabled: apEnabled.checked,
@@ -997,8 +1008,9 @@
       doDungeon: apDungeon.checked,
       doWeeklyBoss: apWeeklyBoss.checked,
       afterDailyMode: apAfterDaily.value,
-      farmZone: Number.isFinite(z) ? z : 0,
-      farmAlt: Number.isFinite(a) ? a : 0,
+      farmAutoByLevel: isAutoLevel,
+      farmZone,
+      farmAlt,
       mainSkillName: apMainSkill.value,
       targetPriority: apTargetPriority.value || 'near',
       towerKiteMode: apTowerKite.value,

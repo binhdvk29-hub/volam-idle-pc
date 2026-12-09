@@ -467,6 +467,54 @@ window.__VLM_GAME_ACTIONS__ = {
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
+  },
+  selectZone: function (zoneIdx, altIdx, allowFallbackDown) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof On !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (typeof l !== "undefined" && l && (l.dg || l.tower)) {
+      return { ok: false, reason: "in_instance" };
+    }
+    try {
+      const zStart = Math.max(0, zoneIdx | 0);
+      const aWant = Math.max(0, altIdx | 0);
+      const isUnlocked = function (z) {
+        return typeof Wo === "function" ? !!Wo(z) : true;
+      };
+      const enterZone = function (z, a, reasonMsg) {
+        if (!isUnlocked(z)) return false;
+        if (a > 0 && typeof Un !== "undefined" && Un[z] && Un[z][a - 1] &&
+            typeof MapsEngine !== "undefined" && MapsEngine.isMapAvailable &&
+            !MapsEngine.isMapAvailable(Un[z][a - 1].id)) {
+          return false;
+        }
+        if (o.mode === "quest" || o.mode === "dg") o.mode = "farm";
+        o.autoMap = false;
+        (o.zalt || (o.zalt = {}))[z] = a;
+        const ok = !!On(z, reasonMsg, false, true);
+        if (ok) {
+          if (typeof $ === "function") $();
+          if (typeof V === "function") V();
+        }
+        return ok;
+      };
+      if (allowFallbackDown) {
+        for (let z = zStart; z >= 0; z--) {
+          if (enterZone(z, 0, "Tự đổi map theo cấp")) {
+            const zName = (typeof k0 !== "undefined" && k0[z]) ? k0[z].n : "";
+            return { ok: true, zone: z, alt: 0, name: zName };
+          }
+        }
+        return { ok: false, reason: "no_available_zone" };
+      }
+      if (enterZone(zStart, aWant, "Chọn bãi luyện công")) {
+        const zName = (typeof k0 !== "undefined" && k0[zStart]) ? k0[zStart].n : "";
+        return { ok: true, zone: zStart, alt: aWant, name: zName };
+      }
+      return { ok: false, reason: "zone_locked_or_unavailable" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
   }
 };
 
