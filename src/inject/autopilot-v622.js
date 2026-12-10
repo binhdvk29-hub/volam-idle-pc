@@ -1058,6 +1058,7 @@
 
   function resolveCombatRange() {
     const ap = state.config.autopilot;
+    if (ap.towerKiteMode === 'corner') return 'CORNER';
     if (ap.towerKiteMode === 'melee') return 'MELEE';
     if (ap.towerKiteMode === 'ranged') return 'RANGED';
     if (ap.towerKiteMode === 'off') return 'OFF';
@@ -1163,7 +1164,7 @@
 
     const save = readSaveState()?.save || null;
     const live = readLiveGameState(save);
-    if (live?.inWb || live?.inDg) {
+    if (live?.inWb || live?.inDg || (live?.inTower && ap.towerKiteMode === 'corner')) {
       resetAntiLagTracker();
       return;
     }
@@ -1387,7 +1388,9 @@
           setAction(
             rangeType === 'OFF'
               ? 'Đang Leo Tháp (Tắt né)'
-              : `Đang Leo Tháp (Né vòng: ${rangeType})`
+              : rangeType === 'CORNER'
+                ? 'Đang Leo Tháp (Ôm góc)'
+                : `Đang Leo Tháp (Né vòng: ${rangeType})`
           );
         }
       } else {

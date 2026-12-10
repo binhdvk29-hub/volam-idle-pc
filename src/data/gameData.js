@@ -151,7 +151,7 @@
       farmZone: 0,
       farmAlt: 0,
       mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
-      towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'off'
+      towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
