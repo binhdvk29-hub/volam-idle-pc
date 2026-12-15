@@ -1247,6 +1247,11 @@
         return;
       }
 
+      if (live && (live.rewardBusy || live.pendingTx || live.storageFrozen)) {
+        setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        return;
+      }
+
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món
       if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
