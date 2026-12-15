@@ -344,7 +344,7 @@
       wv.executeJavaScript("(() => (document.title || '') + '\\n' + (document.body?.innerText?.slice(0, 180) || ''))()")
         .then((snippet) => {
           if (!isTabPowered(index)) return;
-          if (/bảo trì|maintenance|503|service unavailable/i.test(String(snippet || ''))) {
+          if (/bảo trì|maintenance|502|503|504|bad gateway|service unavailable/i.test(String(snippet || ''))) {
             scheduleMaintRetry(index, 'Máy chủ bảo trì — thử lại sau 45s');
           }
         })
@@ -573,7 +573,7 @@
         const timer = setTimeout(() => {
           tabStartTimers.delete(i);
           if (i < config.tabCount) setTabPower(i, true);
-        }, i * 1800);
+        }, i * 2800);
         tabStartTimers.set(i, timer);
       }
     }

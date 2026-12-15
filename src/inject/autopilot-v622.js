@@ -63,6 +63,9 @@
     },
     // Trạng thái nội bộ
     busy: false,
+    loopRunning: false,
+    txBusy: false,
+    txCooldownUntil: 0,
     exitingGame: false,
     buffBusy: false,
     christmasBusy: false,
@@ -94,7 +97,15 @@
     rewardRetryClickAt: 0,
     rewardRetryClicks: 0,
     rewardBlockerWarn: '',
+    emptyMapSince: 0,
+    healthCacheAt: 0,
+    healthCacheOk: true,
+    inGameCleanSince: 0,
+    lastCharGoAt: 0,
     lastLoginSubmitAt: 0,
+    loginRetryAfter: 0,
+    loginBackoffCount: 0,
+    loginLastErrMsg: '',
     loginBlockedReason: '',
     lastDailyGiftAt: 0,
     lastDungeonCheckAt: 0,
@@ -528,7 +539,9 @@
   const REWARD_BLOCKER_ALL_PATTERNS = REWARD_BLOCKER_DEADLOCK_PATTERNS.concat([
     'Giao dịch chưa xác nhận',
     'Đang xác nhận lại giao dịch',
-    'Save phần thưởng chưa đồng bộ'
+    'Save phần thưởng chưa đồng bộ',
+    'chờ máy chủ xác nhận phần thưởng',
+    'Phản hồi máy chủ không hợp lệ'
   ]);
 
   function findRewardBlocker() {
@@ -714,6 +727,108 @@
     };
   }
 
+  function isGameTxBusy() {
+    try {
+      if (typeof localRewardBusy !== 'undefined' && localRewardBusy) return true;
+      if (typeof localRewardPending === 'function' && localRewardPending()) return true;
+      if (window.localGameStorage && window.localGameStorage.frozen) return true;
+      if (typeof localEquipmentJobs !== 'undefined' && localEquipmentJobs && localEquipmentJobs.size > 0) return true;
+      if (typeof localProgressionPointsQueue !== 'undefined' && localProgressionPointsQueue?.entries?.length > 0) return true;
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  function isInCombatInstance(live) {
+    return Boolean(live && (live.inTower || live.inDg || live.inSat || live.inBattlefield));
+  }
+
+  async function runWithTxLock(fn, cooldownMs = 2500) {
+    if (state.txBusy || Date.now() < state.txCooldownUntil || isGameTxBusy()) return null;
+    state.txBusy = true;
+    try {
+      return await fn();
+    } finally {
+      state.txBusy = false;
+      state.txCooldownUntil = Date.now() + cooldownMs;
+    }
+  }
+
+  async function waitTxIdle(maxWaitMs = 4000) {
+    const end = Date.now() + maxWaitMs;
+    while (Date.now() < end && isGameTxBusy()) {
+      await sleep(250);
+    }
+    return !isGameTxBusy();
+  }
+
+  function handleSessionAndRecoveryNotices() {
+    const now = Date.now();
+    const sessionNotice = document.getElementById('sessionEndedNotice');
+    if (sessionNotice && isVisible(sessionNotice)) {
+      let lastRelAt = 0;
+      let relCnt = 0;
+      let winStart = 0;
+      try {
+        lastRelAt = parseInt(sessionStorage.getItem('__vlm_session_reload_at') || '0', 10) || 0;
+        relCnt = parseInt(sessionStorage.getItem('__vlm_session_reload_cnt') || '0', 10) || 0;
+        winStart = parseInt(sessionStorage.getItem('__vlm_session_reload_win_start') || '0', 10) || 0;
+      } catch (_) {}
+      if (!winStart || now - winStart > 120000) {
+        winStart = now;
+        relCnt = 0;
+      }
+      const cooldownMs = relCnt >= 4 ? 60000 : 8000;
+      if (now - lastRelAt < cooldownMs) {
+        setAction(relCnt >= 4 ? 'Phiên kết thúc liên tục — tạm nghỉ 60s' : 'Chờ tải lại phiên đăng nhập...');
+        return true;
+      }
+      try {
+        sessionStorage.setItem('__vlm_session_reload_at', String(now));
+        sessionStorage.setItem('__vlm_session_reload_cnt', String(relCnt + 1));
+        sessionStorage.setItem('__vlm_session_reload_win_start', String(winStart));
+      } catch (_) {}
+      setAction('Phiên chơi kết thúc — tự bấm [Đăng nhập lại]');
+      const btns = Array.from(sessionNotice.querySelectorAll('button'));
+      const relBtn = btns.find((b) => /đăng nhập lại/i.test(b.textContent || '')) || btns[0];
+      if (relBtn) safeClick(relBtn);
+      else try { location.reload(); } catch (_) {}
+      return true;
+    }
+
+    const eqNotice = document.getElementById('equipmentRecoveryNotice');
+    if (eqNotice && isVisible(eqNotice)) {
+      const sqlTxt = (document.getElementById('sqliteStatus')?.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/không hợp lệ|trùng trang bị|đã bị xóa|thế hệ save đã đổi|không thể tự khôi phục|không còn uid|chưa xác nhận|revision đã đổi|phiên chơi đã kết thúc/i.test(sqlTxt)) {
+        setAction(`Lỗi khôi phục trang bị: ${sqlTxt.slice(0, 60)}`);
+        return true;
+      }
+      let lastEqAt = 0;
+      let eqCnt = 0;
+      try {
+        lastEqAt = parseInt(sessionStorage.getItem('__vlm_equip_recover_at') || '0', 10) || 0;
+        eqCnt = parseInt(sessionStorage.getItem('__vlm_equip_recover_cnt') || '0', 10) || 0;
+      } catch (_) {}
+      if (eqCnt >= 2) {
+        setAction('Khôi phục trang bị 2 lần chưa xong — chờ kiểm tra');
+        return true;
+      }
+      if (now - lastEqAt < 25000) return true;
+      const eqBtn = Array.from(eqNotice.querySelectorAll('button')).find((b) => /khôi phục trang bị/i.test(b.textContent || ''));
+      if (eqBtn) {
+        try {
+          sessionStorage.setItem('__vlm_equip_recover_at', String(now));
+          sessionStorage.setItem('__vlm_equip_recover_cnt', String(eqCnt + 1));
+        } catch (_) {}
+        setAction('Tự khôi phục sai lệch trang bị...');
+        safeClick(eqBtn);
+      }
+      return true;
+    }
+    return false;
+  }
+
   // ==================== AUTO LOGIN & LOADING RECOVERY ====================
   function handleLoadingScreen() {
     const loading = document.getElementById('appLoading');
@@ -725,24 +840,35 @@
     }
 
     const countText = loading.querySelector('[data-loading-count]')?.textContent?.trim() || '';
+    const labelText = loading.querySelector('[data-loading-label]')?.textContent?.trim() || '';
+    const sig = `${labelText}|${countText}`;
     const now = Date.now();
-    if (countText !== state.loadingLastCount) {
-      state.loadingLastCount = countText;
+    if (sig !== state.loadingLastCount) {
+      state.loadingLastCount = sig;
       state.loadingStuckSince = now;
       return true;
     }
 
-    // Nếu kẹt quá 5 giây
-    if (state.loadingStuckSince && now - state.loadingStuckSince > 5000) {
-      const retryBtn = loading.querySelector('button:not([hidden])');
-      if (state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 4000) {
+    const retryBtn = loading.querySelector('button:not([hidden])');
+    if (retryBtn && /tải lại trang/i.test(retryBtn.textContent || '')) {
+      if (now - state.loadingLastRetryAt >= 12000) {
+        state.loadingLastRetryAt = now;
+        safeClick(retryBtn);
+        setAction('Lỗi tải game — tự tải lại trang...');
+      }
+      return true;
+    }
+
+    // Nếu kẹt quá 6 giây
+    if (state.loadingStuckSince && now - state.loadingStuckSince > 6000) {
+      if (state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 5000) {
         if (retryBtn) {
           safeClick(retryBtn);
           state.loadingRetryCount += 1;
           state.loadingLastRetryAt = now;
           setAction(`Thử tải lại tài nguyên (${state.loadingRetryCount}/2)`);
         }
-      } else if (state.loadingRetryCount >= 2 && now - state.loadingLastRetryAt >= 4000) {
+      } else if (state.loadingRetryCount >= 2 && now - state.loadingLastRetryAt >= 5000) {
         const m = countText.match(/(\d+)\s*\/\s*(\d+)/);
         const loadedNum = m ? Number(m[1]) : 0;
         if (loadedNum > 0) {
@@ -752,13 +878,67 @@
           loading.hidden = true;
           loading.style.display = 'none';
           setAction('Bỏ qua file kẹt, vào thẳng game');
+        } else if (now - state.loadingLastRetryAt >= 12000) {
+          state.loadingLastRetryAt = now;
+          setAction('Tải tài nguyên kẹt 0% — tự tải lại...');
+          try { location.reload(); } catch (_) {}
         }
       }
     }
     return true;
   }
 
-  function handleRewardBlocker() {
+  async function checkServerHealthy() {
+    const now = Date.now();
+    if (now - state.healthCacheAt < 4000) return state.healthCacheOk;
+    let ok = false;
+    try {
+      const r = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(3500) });
+      ok = Boolean(r && r.ok);
+    } catch (_) {
+      ok = false;
+    }
+    state.healthCacheAt = Date.now();
+    state.healthCacheOk = ok;
+    return ok;
+  }
+
+  async function checkEmptyMapReload(live) {
+    const townBar = document.getElementById('townBar');
+    if (!isInGame() || !live || live.town || live.mode === 'town' || (townBar && isVisible(townBar)) ||
+        live.dead || live.inTransition || live.inWorldBossArena ||
+        live.rewardBusy || live.pendingTx || live.storageFrozen ||
+        document.body?.classList?.contains('u20win')) {
+      state.emptyMapSince = 0;
+      return false;
+    }
+    if (live.enemyCount !== 0 || live.rawEnemyCount !== 0) {
+      state.emptyMapSince = 0;
+      return false;
+    }
+    const now = Date.now();
+    if (!state.emptyMapSince) {
+      state.emptyMapSince = now;
+      return false;
+    }
+    if (now - state.emptyMapSince < 10000) return false;
+    let lastRelAt = 0;
+    try {
+      lastRelAt = parseInt(sessionStorage.getItem('__vlm_empty_map_reload_at') || '0', 10) || 0;
+    } catch (_) {}
+    if (lastRelAt && now - lastRelAt < 45000) return false;
+    if (!(await checkServerHealthy())) return false;
+    try {
+      sessionStorage.setItem('__vlm_empty_map_reload_at', String(now));
+    } catch (_) {}
+    window.__VLM_GAME_ACTIONS__?.flushSaveQuick?.();
+    state.emptyMapSince = 0;
+    setAction('Toàn map không có quái (10s) — tự tải lại tab...');
+    try { location.reload(); } catch (_) {}
+    return true;
+  }
+
+  async function handleRewardBlocker() {
     const blocker = findRewardBlocker();
     if (!blocker) {
       state.rewardBlockerSince = 0;
@@ -791,7 +971,7 @@
     }
 
     if (cnt >= 3) {
-      state.rewardBlockerWarn = 'Khóa giao dịch lặp 3 lần/10p — tạm dừng tự reload';
+      state.rewardBlockerWarn = 'Khóa giao dịch lặp 3 lần — tạm dừng tự reload';
       setAction(state.rewardBlockerWarn);
       return true;
     }
@@ -809,37 +989,51 @@
     };
 
     if (blocker.isDeadlock) {
-      const backoffMs = cnt === 0 ? 10000 : (cnt === 1 ? 30000 : 60000);
-      const waitMs = Math.max(backoffMs, 10000);
-      const sinceLastRel = lastRelAt ? (now - lastRelAt) : waitMs;
-      if (elapsed >= waitMs && sinceLastRel >= backoffMs) {
+      const backoffMs = cnt === 0 ? 6000 : (cnt === 1 ? 15000 : 30000);
+      const sinceLastRel = lastRelAt ? (now - lastRelAt) : backoffMs;
+      if (elapsed >= backoffMs && sinceLastRel >= backoffMs) {
+        if (!(await checkServerHealthy())) {
+          state.rewardBlockerWarn = 'Máy chủ đang 502/bảo trì — giữ tab chờ kết nối lại...';
+          setAction(state.rewardBlockerWarn);
+          return true;
+        }
         recordReload();
         setAction('Lỗi khóa giao dịch — đang tự tải lại tab...');
         try { location.reload(); } catch (_) {}
         return true;
       }
-      const remMs = Math.max(waitMs - elapsed, lastRelAt ? Math.max(0, backoffMs - sinceLastRel) : 0);
-      const remSec = Math.max(1, Math.ceil(remMs / 1000));
+      const remSec = Math.max(1, Math.ceil(Math.max(backoffMs - elapsed, lastRelAt ? Math.max(0, backoffMs - sinceLastRel) : 0) / 1000));
       state.rewardBlockerWarn = `Khóa giao dịch — tự reload sau ${remSec}s`;
       setAction(state.rewardBlockerWarn);
       return true;
     }
 
-    if (elapsed >= 90000 && (!lastRelAt || now - lastRelAt >= 15000)) {
+    if (elapsed >= 45000 && (!lastRelAt || now - lastRelAt >= 12000)) {
+      if (!(await checkServerHealthy())) {
+        state.rewardBlockerWarn = 'Máy chủ đang 502/bảo trì — giữ tab chờ kết nối lại...';
+        setAction(state.rewardBlockerWarn);
+        return true;
+      }
       recordReload();
-      setAction('Giao dịch chưa xác nhận quá 90s — đang tự tải lại tab...');
+      setAction('Giao dịch chưa xác nhận quá 45s — đang tự tải lại tab...');
       try { location.reload(); } catch (_) {}
       return true;
     }
 
-    if (blocker.retryBtn && isVisible(blocker.retryBtn) && now - state.rewardRetryClickAt >= 8000) {
-      state.rewardRetryClickAt = now;
-      state.rewardRetryClicks += 1;
-      setAction(`Tự bấm [Thử xác nhận lại] (lần ${state.rewardRetryClicks})`);
-      safeClick(blocker.retryBtn);
+    if (blocker.retryBtn && isVisible(blocker.retryBtn) && state.rewardRetryClicks < 3 && now - state.rewardRetryClickAt >= 6000) {
+      if (await checkServerHealthy()) {
+        state.rewardRetryClickAt = now;
+        state.rewardRetryClicks += 1;
+        setAction(`Tự bấm [Thử xác nhận lại] (${state.rewardRetryClicks}/3)`);
+        safeClick(blocker.retryBtn);
+      } else {
+        state.rewardBlockerWarn = 'Máy chủ đang 502/bảo trì — giữ tab chờ kết nối lại...';
+        setAction(state.rewardBlockerWarn);
+        return true;
+      }
     }
 
-    state.rewardBlockerWarn = `Giao dịch chờ xác nhận (${Math.floor(elapsed / 1000)}s/90s)`;
+    state.rewardBlockerWarn = `Giao dịch chờ xác nhận (${Math.floor(elapsed / 1000)}s/45s)`;
     return true;
   }
 
@@ -858,14 +1052,28 @@
     const gate = document.getElementById('accountGate');
     if (!gate || !isVisible(gate)) {
       state.loginBlockedReason = '';
+      state.loginBackoffCount = 0;
+      state.loginRetryAfter = 0;
+      state.loginLastErrMsg = '';
       return false;
     }
 
     const msgEl = gate.querySelector('.account-message');
     const msgText = msgEl?.textContent?.trim() || '';
-    if (/không đúng|quá nhiều lần/i.test(msgText)) {
+    if (/không đúng|không tồn tại|bị khóa vĩnh viễn|sai mật khẩu/i.test(msgText)) {
       state.loginBlockedReason = msgText;
       setAction(`Dừng đăng nhập: ${msgText}`);
+      return true;
+    }
+
+    const now = Date.now();
+    if (msgText && msgText !== state.loginLastErrMsg &&
+        /quá nhiều|429|quá chậm|502|503|504|kết nối|timeout|không phản hồi|hết thời gian/i.test(msgText)) {
+      state.loginLastErrMsg = msgText;
+      state.loginBackoffCount += 1;
+      const waitSec = Math.min(45, 15 * state.loginBackoffCount);
+      state.loginRetryAfter = now + waitSec * 1000;
+      setAction(`Máy chủ bận (${waitSec}s tự thử lại): ${msgText.slice(0, 42)}`);
       return true;
     }
 
@@ -873,17 +1081,23 @@
       return true;
     }
 
-    const now = Date.now();
-    if (now - state.lastLoginSubmitAt < 6000) return true;
-
     const uInput = document.getElementById('accountUsername') || gate.querySelector('input[name="username"]');
     const pInput = document.getElementById('accountPassword') || gate.querySelector('input[name="password"]');
     const submitBtn = gate.querySelector('#accountForm button.primary[type="submit"], button.primary[type="submit"]');
+
+    if (submitBtn && submitBtn.disabled) return true;
+    if (now < state.loginRetryAfter) {
+      const rem = Math.max(1, Math.ceil((state.loginRetryAfter - now) / 1000));
+      setAction(`Chờ thử lại đăng nhập (${rem}s)...`);
+      return true;
+    }
+    if (now - state.lastLoginSubmitAt < 11000) return true;
 
     if (uInput && pInput && submitBtn) {
       setInputValue(uInput, state.config.username);
       setInputValue(pInput, state.config.password);
       state.lastLoginSubmitAt = now;
+      state.loginLastErrMsg = '';
       safeClick(submitBtn);
       setAction(`Đang tự đăng nhập (${state.config.username})...`);
     }
@@ -895,6 +1109,9 @@
     if (!csel || !isVisible(csel)) return false;
     if (!state.config.autoLogin) return true;
 
+    const now = Date.now();
+    if (now - state.lastCharGoAt < 4000) return true;
+
     const wantSlot = [0, 1, 2].includes(Number(state.config.characterSlot))
       ? Number(state.config.characterSlot)
       : 0;
@@ -905,6 +1122,7 @@
     }
     const goBtn = document.getElementById('csGo');
     if (slotEl && goBtn) {
+      state.lastCharGoAt = now;
       safeClick(slotEl);
       setTimeout(() => safeClick(goBtn), 250);
       setAction(`Vào nhân vật Ô ${wantSlot + 1}`);
@@ -956,49 +1174,56 @@
   async function runDailyGifts() {
     const giftBtn = document.getElementById('giftBtn');
     if (!giftBtn) return;
+    const liveNow = readLiveGameState(null);
+    if (isGameTxBusy()) return;
 
-    await withStealth(async () => {
-      safeClick(giftBtn);
-      await sleep(260);
+    await runWithTxLock(async () => {
+      await withStealth(async () => {
+        safeClick(giftBtn);
+        await sleep(260);
 
-      // 1. Điểm danh
-      const loginTab = document.querySelector('#giftTabs button[data-g="login"]');
-      if (loginTab) {
-        safeClick(loginTab);
-        await sleep(200);
-        const claimBtns = document.querySelectorAll('#modal button:not(:disabled)');
-        claimBtns.forEach((b) => {
-          const t = (b.textContent || '').trim();
-          if (/điểm danh|nhận/i.test(t) && b.id !== 'mClose') safeClick(b);
-        });
-        await sleep(180);
-      }
-
-      // 2. Mốc cấp (#gLvAll)
-      const lvmsTab = document.querySelector('#giftTabs button[data-g="lvms"]');
-      if (lvmsTab) {
-        safeClick(lvmsTab);
-        await sleep(200);
-        const lvAll = document.getElementById('gLvAll');
-        if (lvAll && !lvAll.disabled) {
-          safeClick(lvAll);
-          await sleep(180);
+        // 1. Điểm danh
+        const loginTab = document.querySelector('#giftTabs button[data-g="login"]');
+        if (loginTab) {
+          safeClick(loginTab);
+          await sleep(220);
+          const claimBtns = document.querySelectorAll('#modal button:not(:disabled)');
+          claimBtns.forEach((b) => {
+            const t = (b.textContent || '').trim();
+            if (/điểm danh|nhận/i.test(t) && b.id !== 'mClose') safeClick(b);
+          });
+          await waitTxIdle(4000);
         }
-      }
 
-      // 3. Mở rương Phúc Duyên
-      const chestTab = document.querySelector('#giftTabs button[data-g="chest"]');
-      if (chestTab) {
-        safeClick(chestTab);
-        await sleep(200);
-        const openBtns = document.querySelectorAll('#modal button:not(:disabled)');
-        openBtns.forEach((b) => {
-          const t = (b.textContent || '').trim();
-          if (/mở|nhận/i.test(t) && b.id !== 'mClose') safeClick(b);
-        });
-        await sleep(180);
-      }
-    });
+        // 2. Mốc cấp (#gLvAll)
+        const lvmsTab = document.querySelector('#giftTabs button[data-g="lvms"]');
+        if (lvmsTab && !isGameTxBusy()) {
+          safeClick(lvmsTab);
+          await sleep(220);
+          const lvAll = document.getElementById('gLvAll');
+          if (lvAll && !lvAll.disabled) {
+            safeClick(lvAll);
+            await waitTxIdle(4000);
+          }
+        }
+
+        // 3. Mở rương Phúc Duyên (chỉ mở khi đang rảnh ngoài bãi/thành, tránh xung đột khi đang đánh Tháp/Phó bản/Sát thủ)
+        const chestTab = document.querySelector('#giftTabs button[data-g="chest"]');
+        if (chestTab && !isInCombatInstance(liveNow) && !isGameTxBusy()) {
+          safeClick(chestTab);
+          await sleep(220);
+          const openBtns = document.querySelectorAll('#modal button:not(:disabled)');
+          for (const b of openBtns) {
+            const t = (b.textContent || '').trim();
+            if (/mở|nhận/i.test(t) && b.id !== 'mClose') {
+              safeClick(b);
+              break;
+            }
+          }
+          await waitTxIdle(4000);
+        }
+      });
+    }, 3000);
 
     state.lastDailyGiftAt = Date.now();
     setAction('Đã kiểm tra Điểm danh / Mốc cấp / Rương');
@@ -1295,58 +1520,66 @@
         }
       }
 
-      // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món
-      if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 && now - state.lastSellAt > 120000) {
+      // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món (chỉ ngoài bãi/thành thị, tránh xung đột khi trong Tháp/PB/Sát thủ)
+      if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 &&
+          !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
         if (sellBtn) {
-          safeClick(sellBtn);
-          state.lastSellAt = now;
-          setAction('Bán đồ không khớp lọc');
-          await sleep(300);
+          await runWithTxLock(async () => {
+            safeClick(sellBtn);
+            state.lastSellAt = Date.now();
+            setAction('Bán đồ không khớp lọc');
+            await sleep(450);
+          });
         }
       }
 
       // 1. Điểm danh / Mốc cấp / Rương Phúc Duyên (kiểm tra mỗi 30 phút)
-      if (ap.doDailyGifts && !overlayBusy && now - state.lastDailyGiftAt > 30 * 60 * 1000) {
+      if (ap.doDailyGifts && !overlayBusy && !isGameTxBusy() && now - state.lastDailyGiftAt > 30 * 60 * 1000) {
         await runDailyGifts();
         return;
       }
 
       // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB)
       const wantKnbCap = Math.min(1000, Math.max(0, Math.floor(Number(ap.autoBuyKnbQty) || 0)));
-      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !live?.inDg && !live?.inTower && !live?.dead && !overlayBusy) {
+      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !isInCombatInstance(live) && !live?.dead && !overlayBusy && !isGameTxBusy()) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
           state.lastKnbAt = now;
-          const knbSt = await actions.getKnbStatus().catch(() => null);
-          if (knbSt && knbSt.ok) {
+          const br = await runWithTxLock(async () => {
+            const knbSt = await actions.getKnbStatus().catch(() => null);
+            if (!knbSt || !knbSt.ok) return null;
             const target = Math.min(wantKnbCap, knbSt.limit || 1000);
             const remain = target - (knbSt.used || 0);
             const canAfford = Math.floor((knbSt.gold || 0) / (knbSt.price || 100000));
             const batch = Math.min(remain, canAfford, 20);
-            if (batch > 0) {
-              const br = await actions.buyKnbBatch(batch).catch(() => null);
-              if (br && br.ok) {
-                setAction(`Tự đổi +${br.bought} KNB (${(knbSt.used || 0) + br.bought}/${target})`);
-                return;
-              }
-            }
+            if (batch <= 0) return null;
+            const res = await actions.buyKnbBatch(batch).catch(() => null);
+            return res && res.ok ? { ...res, target, baseUsed: knbSt.used || 0 } : null;
+          }, 3000);
+          if (br && br.ok) {
+            setAction(`Tự đổi +${br.bought} KNB (${br.baseUsed + br.bought}/${br.target})`);
+            return;
           }
         }
       }
 
       // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
-      if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false && now - state.lastLdtAt > 20000 && !overlayBusy) {
+      if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
+          !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
         const actions = window.__VLM_GAME_ACTIONS__;
         if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
           state.lastLdtAt = now;
-          if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
-              (live?.ldtUsed | 0) < (live?.ldtCap | 5) && (live?.ldtMua | 0) < (live?.ldtMax | 5) &&
-              typeof actions.buyKtcItem === 'function') {
-            await actions.buyKtcItem('ldt', 1).catch(() => null);
-          }
-          const ldtRes = await actions.useDaTauTicketIfReady().catch(() => null);
+          const ldtRes = await runWithTxLock(async () => {
+            if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
+                (live?.ldtUsed | 0) < (live?.ldtCap | 5) && (live?.ldtMua | 0) < (live?.ldtMax | 5) &&
+                typeof actions.buyKtcItem === 'function') {
+              await actions.buyKtcItem('ldt', 1).catch(() => null);
+              await waitTxIdle(4000);
+            }
+            return actions.useDaTauTicketIfReady().catch(() => null);
+          }, 3000);
           if (ldtRes && ldtRes.used) {
             setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
             return;
@@ -1621,9 +1854,10 @@
 
         // Ưu tiên 2: Hành trang hết (0 bình) -> mới tự mua trong Kỳ Trân Các
         if (s.autoBuy && typeof bridge.buyAndUseFromKtc === 'function') {
+          if (isGameTxBusy() || state.txBusy || Date.now() < state.txCooldownUntil) return;
           if (now - (state.lastBuffBuyAt[s.itemKey] || 0) < 15000) continue;
           state.lastBuffBuyAt[s.itemKey] = now;
-          const buyRes = await bridge.buyAndUseFromKtc(s.itemKey, s.buyQty);
+          const buyRes = await runWithTxLock(() => bridge.buyAndUseFromKtc(s.itemKey, s.buyQty), 3000);
           if (buyRes && buyRes.ok) {
             setAction(`KTC: mua & dùng ${buyRes.bought} ${s.label}`);
             return;
@@ -1675,7 +1909,7 @@
     const ap = state.config.autopilot;
     if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss || ap.evChristmasTree)) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
-    if (state.christmasBusy || state.exitingGame || !isInGame()) return;
+    if (state.christmasBusy || state.txBusy || Date.now() < state.txCooldownUntil || state.exitingGame || !isInGame() || isGameTxBusy()) return;
 
     const nowWall = Date.now();
     if (nowWall < state.christmasNextCheckAt) return;
@@ -1690,6 +1924,7 @@
     }
 
     state.christmasBusy = true;
+    state.txBusy = true;
     try {
       if (ctx.hasPending) {
         if (ctx.pendingSlot === ctx.slot && nowWall - state.christmasLastPendingRetryAt >= 30000) {
@@ -1815,6 +2050,8 @@
       state.christmasNextCheckAt = Date.now() + computeNextChristmasDelayMs(s, ap, slot);
     } finally {
       state.christmasBusy = false;
+      state.txBusy = false;
+      state.txCooldownUntil = Date.now() + 2500;
     }
   }
 
@@ -1836,6 +2073,7 @@
       return;
     }
     state.rewardsBusy = true;
+    state.txBusy = true;
     try {
       const info = await bridge.getRewardInfo();
       if (!info || !info.ok) {
@@ -1869,44 +2107,73 @@
       state.rewardsNextAt = Date.now() + 30 * 60 * 1000;
     } finally {
       state.rewardsBusy = false;
+      state.txBusy = false;
+      state.txCooldownUntil = Date.now() + 2500;
     }
   }
 
   // ==================== MAIN LOOP ====================
-  setInterval(() => {
-    if (state.exitingGame) return;
+  setInterval(async () => {
+    if (state.exitingGame || state.loopRunning) return;
+    state.loopRunning = true;
+    try {
+      // 0. Xử lý màn hình phiên kết thúc / sai lệch trang bị / khóa giao dịch trước mọi bước khác
+      if (handleSessionAndRecoveryNotices()) {
+        state.inGameCleanSince = 0;
+        state.emptyMapSince = 0;
+        return;
+      }
+      if (await handleRewardBlocker()) {
+        state.inGameCleanSince = 0;
+        state.emptyMapSince = 0;
+        return;
+      }
 
-    // 0. Xử lý màn hình khóa giao dịch (#localRewardRetry / deadlock) trước mọi bước khác
-    if (handleRewardBlocker()) return;
+      // 1. Xử lý các màn hình trước khi vào game
+      if (handleLoadingScreen() || handleTabLock() || handleAccountGate() || handleCharSelect()) {
+        state.inGameCleanSince = 0;
+        state.emptyMapSince = 0;
+        return;
+      }
 
-    // 1. Xử lý các màn hình trước khi vào game
-    if (handleLoadingScreen()) return;
-    if (handleTabLock()) return;
-    if (handleAccountGate()) return;
-    if (handleCharSelect()) return;
+      // 1b. Phát hiện toàn map không có quái liên tục >= 10s -> tải lại tab
+      if (await checkEmptyMapReload(readLiveGameState(null))) {
+        return;
+      }
 
-    state.inWeeklyBoss = Boolean(readLiveGameState(null)?.inWb);
+      // Vào game ổn định liên tục >= 2 phút -> reset bộ đếm chống lặp khóa giao dịch
+      if (isInGame()) {
+        if (!state.inGameCleanSince) state.inGameCleanSince = Date.now();
+        else if (Date.now() - state.inGameCleanSince >= 120000) {
+          try {
+            if (sessionStorage.getItem('__vlm_rw_reload_cnt') !== '0') {
+              sessionStorage.setItem('__vlm_rw_reload_cnt', '0');
+            }
+          } catch (_) {}
+        }
+      } else {
+        state.inGameCleanSince = 0;
+      }
 
-    // 2. Trong game: tự đóng modal/menu khi rảnh (không tự bật full màn hình)
-    checkIdleAutoClose();
-    if (state.config.ultraLight && isInGame() && !state.busy && !document.body.classList.contains('compact')) {
-      syncFullscreenMode(true, true);
+      state.inWeeklyBoss = Boolean(readLiveGameState(null)?.inWb);
+
+      // 2. Trong game: tự đóng modal/menu khi rảnh (không tự bật full màn hình)
+      checkIdleAutoClose();
+      if (state.config.ultraLight && isInGame() && !state.busy && !document.body.classList.contains('compact')) {
+        syncFullscreenMode(true, true);
+      }
+
+      // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
+      checkAntiLagCorner();
+
+      // 4. Chạy tuần tự các tác vụ có tương tác server (tránh bắn song song trong cùng 1 nhịp 2s)
+      await checkAutoUseBuffs().catch(() => {});
+      await checkChristmasEvent().catch(() => {});
+      await checkRewardsAuto().catch(() => {});
+      await runAutoPilotTick();
+    } finally {
+      state.loopRunning = false;
     }
-
-    // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
-    checkAntiLagCorner();
-
-    // 4. Tự động kiểm tra thời gian & uống Tiên Thảo Lộ / ĐB / Quế Hoa Tửu nếu hết
-    checkAutoUseBuffs().catch(() => {});
-
-    // 5. Hoạt động EV: Giáng Sinh Giang Hồ (nếu bật trong Tuỳ Chọn)
-    checkChristmasEvent().catch(() => {});
-
-    // 5b. Tự mở Hồng Bao / nhận Thành tựu
-    checkRewardsAuto().catch(() => {});
-
-    // 6. Chạy 1 nhịp AutoPilot v622
-    runAutoPilotTick();
   }, 2000);
 
   // ==================== BRIDGE API ====================

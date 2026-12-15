@@ -460,6 +460,12 @@ window.__VLM_GAME_BUFFS__ = {
     if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
       return { ok: false, reason: "no_char" };
     }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen) ||
+        (typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0)) {
+      return { ok: false, reason: "reward_busy" };
+    }
     if (typeof c6 !== "function") return { ok: false, reason: "no_fn" };
     const item = o.inv.find(function (a) {
       return a && a.ktc && a.ktc.k === itemKey && (a.ktc.c | 0) > 0;
@@ -605,6 +611,23 @@ window.__VLM_GAME_STATE__ = {
     const inWbNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "wb");
     const inBattleNow = Boolean(typeof l !== "undefined" && l && l.battlefield);
     const tpCdNow = (typeof l !== "undefined" && l && typeof l.tpCd === "number") ? l.tpCd : 0;
+    const enemyCount = safe(function () {
+      return typeof _1 === "function"
+        ? _1().filter(function (e) { return e && !e.dead && e.hp > 0; }).length
+        : -1;
+    }, -1);
+    const rawEnemyCount = safe(function () {
+      return typeof l !== "undefined" && l && Array.isArray(l.enemies) ? l.enemies.length : -1;
+    }, -1);
+    const inTransition = Boolean(
+      (document.getElementById("sceneTransition") && !document.getElementById("sceneTransition").hidden) ||
+      (window.localGameLoading && window.localGameLoading.active)
+    );
+    const inWorldBossArena = Boolean(
+      document.querySelector(".world-boss-native-hud") ||
+      document.getElementById("worldBossArena") ||
+      (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+    );
     const wbCanChallenge = safe(function () {
       return typeof d2 === "function" && !d2() && !(typeof l !== "undefined" && l && l.town && (l.tpCd || 0) > 0) &&
         !(typeof l !== "undefined" && l && l.battlefield) &&
@@ -655,6 +678,10 @@ window.__VLM_GAME_STATE__ = {
       pendingTx: pendingTx,
       rewardBusy: rewardBusy,
       storageFrozen: storageFrozen,
+      enemyCount: enemyCount,
+      rawEnemyCount: rawEnemyCount,
+      inTransition: inTransition,
+      inWorldBossArena: inWorldBossArena,
       kps: Number(o.kps) || 0
     };
   }
@@ -866,6 +893,11 @@ window.__VLM_GAME_ACTIONS__ = {
     } finally {
       window.__vlmKnbBuyBusy = false;
     }
+  },
+  flushSaveQuick: function () {
+    try {
+      if (typeof $ === "function" && (!window.localGameStorage || !window.localGameStorage.frozen)) $();
+    } catch (_) {}
   }
 };
 
@@ -959,7 +991,7 @@ window.__VLM_EXTRAS__ = {
   },
   inCombatInstance: function () {
     try {
-      return Boolean(typeof l !== "undefined" && l && (l.tower || l.dg || l.battlefield));
+      return Boolean(typeof l !== "undefined" && l && (l.tower || l.dg || l.sat || l.battlefield));
     } catch (_) {
       return false;
     }
@@ -1261,6 +1293,94 @@ var __vlmRestoreScrolls = function (saved) {
   const pInvRepl = 'R && (PA === "inv" || (typeof dn == "function" && dn())) && (performance.now() - (window.__vlmLastAnAt || 0) >= 350) && ((window.__vlmLastAnAt = performance.now()), An()));';
   if (patched.includes(pInvAnchor)) {
     patched = patched.replace(pInvAnchor, () => pInvRepl);
+  }
+
+  const tradeApiAnchor =
+    'var localTradeApi = async function (url, options) {\n' +
+    '  const attempts = options && options.method === "POST" ? 2 : 1;\n' +
+    '  for (let attempt = 0; attempt < attempts; attempt++) {\n' +
+    '    let response;\n' +
+    '    try {\n' +
+    '      response = await fetch(url, {\n' +
+    '        cache: "no-store",\n' +
+    '        credentials: "same-origin",\n' +
+    '        signal: AbortSignal.timeout(10000),\n' +
+    '        ...options,\n' +
+    '      });\n' +
+    '    } catch (error) {\n' +
+    '      if (attempt + 1 < attempts) continue;\n' +
+    '      const message = error && error.name === "TimeoutError" ? "Máy chủ phản hồi quá chậm" : String(error && error.message || error);\n' +
+    '      throw Object.assign(new Error(message), { uncertain: !!(options && options.method === "POST") });\n' +
+    '    }\n' +
+    '    let result;\n' +
+    '    try {\n' +
+    '      result = await response.json();\n' +
+    '    } catch {\n' +
+    '      throw Object.assign(new Error("Phản hồi máy chủ không hợp lệ."), { uncertain: !!(options && options.method === "POST") });\n' +
+    '    }\n' +
+    '    if (!response.ok)\n' +
+    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`), { uncertain: response.status >= 500 });\n' +
+    '    return result;\n' +
+    '  }\n' +
+    '  throw new Error("Không thể kết nối máy chủ.");\n' +
+    '};';
+  const tradeApiRepl =
+    'var localTradeApi = async function (url, options) {\n' +
+    '  const isPost = Boolean(options && options.method === "POST");\n' +
+    '  const retryablePost = isPost && (typeof url === "string") && (\n' +
+    '    url.indexOf("/api/equipment/sources") === 0 || url.indexOf("/api/storage") === 0 ||\n' +
+    '    (options && typeof options.body === "string" && options.body.indexOf("\\"requestId\\"") >= 0)\n' +
+    '  );\n' +
+    '  const attempts = isPost ? (retryablePost ? 4 : 1) : 4;\n' +
+    '  for (let attempt = 0; attempt < attempts; attempt++) {\n' +
+    '    let response;\n' +
+    '    try {\n' +
+    '      response = await fetch(url, {\n' +
+    '        cache: "no-store",\n' +
+    '        credentials: "same-origin",\n' +
+    '        signal: AbortSignal.timeout(isPost ? 15000 : 12000),\n' +
+    '        ...options,\n' +
+    '      });\n' +
+    '    } catch (error) {\n' +
+    '      if (attempt + 1 < attempts) {\n' +
+    '        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n' +
+    '        continue;\n' +
+    '      }\n' +
+    '      const message = error && error.name === "TimeoutError" ? "Máy chủ phản hồi quá chậm" : String(error && error.message || error);\n' +
+    '      throw Object.assign(new Error(message), { uncertain: isPost });\n' +
+    '    }\n' +
+    '    if ([502, 503, 504].includes(response.status) && attempt + 1 < attempts && (!isPost || retryablePost)) {\n' +
+    '      await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n' +
+    '      continue;\n' +
+    '    }\n' +
+    '    let result;\n' +
+    '    try {\n' +
+    '      result = await response.json();\n' +
+    '    } catch {\n' +
+    '      if (attempt + 1 < attempts && (!isPost || retryablePost)) {\n' +
+    '        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));\n' +
+    '        continue;\n' +
+    '      }\n' +
+    '      throw Object.assign(new Error("Phản hồi máy chủ không hợp lệ."), { uncertain: isPost });\n' +
+    '    }\n' +
+    '    if (!response.ok)\n' +
+    '      throw Object.assign(new Error(result.error || `HTTP ${response.status}`), { uncertain: response.status >= 500 });\n' +
+    '    return result;\n' +
+    '  }\n' +
+    '  throw new Error("Không thể kết nối máy chủ.");\n' +
+    '};';
+  if (patched.includes(tradeApiAnchor)) {
+    patched = patched.replace(tradeApiAnchor, () => tradeApiRepl);
+  }
+
+  const flushAnchor = '    if (!retry && !sourceBatchId) await storage.flush();';
+  const flushRepl =
+    '    if (!combatIndependent && typeof localEquipmentJobs !== "undefined" && localEquipmentJobs && localEquipmentJobs.size > 0) {\n' +
+    '      try { await Promise.allSettled(Array.from(localEquipmentJobs.values())); } catch (_) {}\n' +
+    '    }\n' +
+    '    if (!retry && !sourceBatchId) await storage.flush();';
+  if (patched.includes(flushAnchor)) {
+    patched = patched.replace(flushAnchor, () => flushRepl);
   }
 
   return patched;
