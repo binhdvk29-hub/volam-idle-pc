@@ -53,7 +53,12 @@
         evChristmasBoss: false,
         evChristmasTree: false,
         autoRewards: false,
-        doAssassinBoat: true
+        doAssassinBoat: true,
+        autoUseLdt: true,
+        autoBuyLdt: false,
+        buyQtyLdt: 1,
+        autoBuyKnbQty: 0,
+        doWorldBossHk: true
       }
     },
     // Trạng thái nội bộ
@@ -63,6 +68,10 @@
     christmasBusy: false,
     christmasNextCheckAt: 0,
     christmasLastPendingRetryAt: 0,
+    lastLdtAt: 0,
+    lastKnbAt: 0,
+    worldBossNextAt: 0,
+    worldBossPrevMode: null,
     rewardsBusy: false,
     rewardsNextAt: 0,
     questExtraKey: '',
@@ -1012,7 +1021,7 @@
       if (wbClaim && !wbClaim.disabled && isVisible(wbClaim)) {
         safeClick(wbClaim);
         await sleep(220);
-        setAction('Nhận rương Boss tuần (#wbClaim)');
+        setAction('Nhận rương Boss tuần');
       }
 
       const wbGo = document.getElementById('wbGo');
@@ -1020,7 +1029,7 @@
         safeClick(wbGo);
         entered = true;
         await sleep(250);
-        setAction('Khiêu chiến Boss tuần (#wbGo)');
+        setAction('Khiêu chiến Boss tuần');
       }
     });
 
@@ -1093,7 +1102,7 @@
       (!ctrlBtn.classList.contains('on') && /tự điều khiển|manual|thủ công|tắt/i.test(`${txt} ${ctrlBtn.title || ''}`));
     if (isOff) {
       safeClick(ctrlBtn);
-      setAction('Bật lại Auto chiến đấu (#ctrlBtn)');
+      setAction('Bật lại chiến đấu tự động');
     }
   }
 
@@ -1123,7 +1132,7 @@
     const wasAuto = isGameAutoCombatOn(saveBefore);
 
     state.antiLagRunning = true;
-    setAction(`Thoát góc lag ziczac (${idx + 1}/${ANTI_LAG_PATTERNS.length})`);
+    setAction(`Thoát góc lag (${idx + 1}/${ANTI_LAG_PATTERNS.length})`);
     try {
       step1Keys.forEach((k) => dispatchMoveKey('keydown', k));
       await sleep(720);
@@ -1164,7 +1173,7 @@
 
     const save = readSaveState()?.save || null;
     const live = readLiveGameState(save);
-    if (live?.inWb || live?.inDg || (live?.inTower && ap.towerKiteMode === 'corner')) {
+    if (live?.inWb || live?.inDg || live?.aroundActive || (live?.inTower && ap.towerKiteMode === 'corner')) {
       resetAntiLagTracker();
       return;
     }
@@ -1252,13 +1261,47 @@
         return;
       }
 
+      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7)
+      const wbBridge = window.__VLM_WORLD_BOSS__;
+      const vnNow = new Date(now + 7 * 3600000);
+      const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+      const inWbHkWin = (vnMins >= 11 * 60 + 58 && vnMins <= 12 * 60 + 35) ||
+                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35);
+      if (ap.doWorldBossHk !== false && wbBridge && typeof wbBridge.getStatus === 'function') {
+        if (inWbHkWin && now >= state.worldBossNextAt) {
+          state.worldBossNextAt = now + 45000;
+          const wbSt = await wbBridge.getStatus().catch(() => null);
+          if (wbSt && wbSt.ok && wbSt.enabled && wbSt.live) {
+            if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
+              state.worldBossPrevMode = currentMode;
+            }
+            if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
+              await withStealth(() => wbBridge.openAndJoin());
+            }
+            setAction('Đang săn Boss Hoàng Kim Thế Giới');
+            return;
+          }
+          if (wbSt && wbSt.ok && !wbSt.live && wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
+            wbBridge.closeArenaIfEnded();
+          }
+        }
+        if (!inWbHkWin && state.worldBossPrevMode && !live.dead && !overlayBusy) {
+          const prevM = state.worldBossPrevMode;
+          state.worldBossPrevMode = null;
+          if (typeof wbBridge.closeArenaIfEnded === 'function') wbBridge.closeArenaIfEnded();
+          if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
+            await withStealth(() => switchMode(prevM));
+          }
+        }
+      }
+
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món
       if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
         if (sellBtn) {
           safeClick(sellBtn);
           state.lastSellAt = now;
-          setAction('Bán đồ không khớp lọc (#bSellTown)');
+          setAction('Bán đồ không khớp lọc');
           await sleep(300);
         }
       }
@@ -1269,8 +1312,47 @@
         return;
       }
 
-      // 2. Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
+      // 1b. Tự đổi KNB hàng ngày từ Bạc (100k lượng / KNB)
+      const wantKnbCap = Math.min(1000, Math.max(0, Math.floor(Number(ap.autoBuyKnbQty) || 0)));
+      if (wantKnbCap > 0 && now - state.lastKnbAt > 60000 && !live?.inDg && !live?.inTower && !live?.dead && !overlayBusy) {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (actions && typeof actions.getKnbStatus === 'function' && typeof actions.buyKnbBatch === 'function') {
+          state.lastKnbAt = now;
+          const knbSt = await actions.getKnbStatus().catch(() => null);
+          if (knbSt && knbSt.ok) {
+            const target = Math.min(wantKnbCap, knbSt.limit || 1000);
+            const remain = target - (knbSt.used || 0);
+            const canAfford = Math.floor((knbSt.gold || 0) / (knbSt.price || 100000));
+            const batch = Math.min(remain, canAfford, 20);
+            if (batch > 0) {
+              const br = await actions.buyKnbBatch(batch).catch(() => null);
+              if (br && br.ok) {
+                setAction(`Tự đổi +${br.bought} KNB (${(knbSt.used || 0) + br.bought}/${target})`);
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
+      if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false && now - state.lastLdtAt > 20000 && !overlayBusy) {
+        const actions = window.__VLM_GAME_ACTIONS__;
+        if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
+          state.lastLdtAt = now;
+          if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
+              (live?.ldtUsed | 0) < (live?.ldtCap | 5) && (live?.ldtMua | 0) < (live?.ldtMax | 5) &&
+              typeof actions.buyKtcItem === 'function') {
+            await actions.buyKtcItem('ldt', 1).catch(() => null);
+          }
+          const ldtRes = await actions.useDaTauTicketIfReady().catch(() => null);
+          if (ldtRes && ldtRes.used) {
+            setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
+            return;
+          }
+        }
+      }
       if (ap.doQuestHelper && dtToday < dtLimit) {
         if (currentMode !== 'quest') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
@@ -1404,6 +1486,10 @@
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('farm'));
           }
+        }
+        if (live?.aroundActive) {
+          setAction('Đang đánh quanh điểm');
+          return;
         }
         const isAutoLevel = Boolean(ap.farmAutoByLevel);
         const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);

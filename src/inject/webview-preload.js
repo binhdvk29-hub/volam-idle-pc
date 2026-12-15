@@ -534,8 +534,22 @@ window.__VLM_GAME_STATE__ = {
       ? DA(Math.min(o.stage || 1, d0))
       : null;
     const curAlt = curZone !== null && o.zalt ? (Number(o.zalt[curZone]) || 0) : 0;
-    const dtLimit = typeof Qe === "function" ? (Number(Qe()) || 140) : 140;
-    const dtToday = o.dt && o.dt.today != null ? (Number(o.dt.today) || 0) : 0;
+    const dtProg = safe(function () { return typeof nA === "function" ? nA() : (o.dt || {}); }, o.dt || {});
+    const dtLimit = safe(function () { return typeof Qe === "function" ? (Number(Qe()) || 40) : 40; }, 40);
+    const dtToday = dtProg && dtProg.today != null ? (Number(dtProg.today) || 0) : 0;
+    const ldtCount = safe(function () { return typeof N === "function" ? (N("misc", "ldt") | 0) : 0; }, 0);
+    const ldtUsed = safe(function () {
+      if (typeof localDaTauTokenUses === "function") return Number(localDaTauTokenUses(dtProg)) || 0;
+      const byDay = (dtProg && dtProg.ldtDay && dtProg.ldtDay === dtProg.day) ? (Number(dtProg.ldtUsed) || 0) : 0;
+      const byExtra = Math.ceil((Number(dtProg && dtProg.extra) || 0) / 20);
+      return Math.max(byDay, byExtra);
+    }, 0);
+    const dtHardCap = 140;
+    const ldtCap = 5;
+    const autoLdt = o.autoLdt !== false;
+    const minDtLv = typeof kA === "number" ? kA : 20;
+    const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
+    const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
     const safe = function (fn, fallback) {
       try {
         const v = fn();
@@ -571,6 +585,22 @@ window.__VLM_GAME_STATE__ = {
     const pendingTx = safe(function () { return typeof localRewardPending === "function" && !!localRewardPending(); }, false);
     const rewardBusy = safe(function () { return typeof localRewardBusy !== "undefined" && !!localRewardBusy; }, false);
     const storageFrozen = safe(function () { return !!(window.localGameStorage && window.localGameStorage.frozen); }, false);
+    const aroundActive = safe(function () { return typeof localAroundEnabled === "function" && !!localAroundEnabled(); }, false);
+    const ldtMua = safe(function () { return typeof C4 === "function" ? (C4().n | 0) : 0; }, 0);
+    const ldtMax = safe(function () { return typeof S4 === "number" ? (S4 | 0) : 5; }, 5);
+    const knbBoughtToday = safe(function () { return typeof Ji === "function" ? (Ji().n | 0) : 0; }, 0);
+    const knbDailyLimit = safe(function () { return typeof q7 === "number" ? (q7 | 0) : 1000; }, 1000);
+    const dgRunsLeft = safe(function () {
+      if (typeof l2 === "undefined" || !Array.isArray(l2) || typeof Io !== "function" || typeof So !== "function") return -1;
+      let total = 0;
+      for (let i = 0; i < l2.length; i++) {
+        const d = l2[i];
+        if (d && Io(d) && !(typeof l !== "undefined" && l && l.dgSkip && l.dgSkip[d.id])) {
+          total += Math.max(0, Number(So(d)) || 0);
+        }
+      }
+      return total;
+    }, -1);
     const deadNow = Boolean(typeof l !== "undefined" && l && (l.deadT > 0 || l.trongThuong));
     const inWbNow = Boolean(typeof l !== "undefined" && l && l.dg && l.dg.kind === "wb");
     const inBattleNow = Boolean(typeof l !== "undefined" && l && l.battlefield);
@@ -597,6 +627,20 @@ window.__VLM_GAME_STATE__ = {
       tpCd: tpCdNow,
       dtToday: dtToday,
       dtLimit: dtLimit,
+      ldtCount: ldtCount,
+      ldtUsed: ldtUsed,
+      ldtCap: ldtCap,
+      dtHardCap: dtHardCap,
+      dtCanUseLdt: dtCanUseLdt,
+      dtRemaining: dtRemaining,
+      ldtMua: ldtMua,
+      ldtMax: ldtMax,
+      knbBoughtToday: knbBoughtToday,
+      knbDailyLimit: knbDailyLimit,
+      gold: Number(o.gold) || 0,
+      knb: Number(o.knb) || 0,
+      dgRunsLeft: dgRunsLeft,
+      aroundActive: aroundActive,
       lvl: o.lvl | 0,
       reborn: reborn,
       lb: lb,
@@ -712,6 +756,181 @@ window.__VLM_GAME_ACTIONS__ = {
         return { ok: true, zone: zStart, alt: aWant, name: zName };
       }
       return { ok: false, reason: "zone_locked_or_unavailable" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  useDaTauTicketIfReady: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Qe !== "function" || typeof N !== "function" || typeof f2 !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return { ok: false, reason: "busy" };
+      }
+      const minLv = typeof kA === "number" ? kA : 20;
+      if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
+      if (o.autoLdt === false) return { ok: true, used: false, reason: "auto_ldt_off" };
+      const dt = nA();
+      const ldtNow = N("misc", "ldt") | 0;
+      const beforeLim = Qe();
+      const beforeUsed = typeof localDaTauTokenUses === "function"
+        ? (Number(localDaTauTokenUses(dt)) || 0)
+        : Math.max((dt.ldtDay === dt.day ? (dt.ldtUsed | 0) : 0), Math.ceil((dt.extra || 0) / 20));
+      if (beforeUsed >= 5 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
+        return { ok: true, used: false, today: dt.today | 0, limit: beforeLim, ldt: ldtNow, ldtUsed: beforeUsed };
+      }
+      const res = await Promise.resolve(f2(true));
+      const dtAfter = nA();
+      const afterLim = Qe();
+      const afterLdt = N("misc", "ldt") | 0;
+      return { ok: true, used: Boolean(res !== false && (afterLim > beforeLim || afterLdt < ldtNow)), today: dtAfter.today | 0, limit: afterLim, ldt: afterLdt };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  buyKtcItem: async function (itemKey, reqQty) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof J0 === "undefined" || typeof Ba !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (window.__vlmKtcBuyBusy) return { ok: false, reason: "busy" };
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "reward_busy" };
+    }
+    const key = String(itemKey || "");
+    const entry = J0.find(function (x) { return x && x.k === key; });
+    if (!entry) return { ok: false, reason: "not_found" };
+    const want = Math.max(1, Math.min(100, Math.floor(Number(reqQty) || 1)));
+    let maxCan = want;
+    if (entry.knb > 0) maxCan = Math.min(maxCan, Math.floor((Number(o.knb) || 0) / entry.knb));
+    else if (entry.gold > 0) maxCan = Math.min(maxCan, Math.floor((Number(o.gold) || 0) / entry.gold));
+    if (key === "ldt" && typeof S4 === "number" && typeof C4 === "function") {
+      maxCan = Math.min(maxCan, Math.max(0, (S4 | 0) - (C4().n | 0)));
+    }
+    if (maxCan <= 0) return { ok: false, reason: "limit_or_currency", n: 0 };
+    window.__vlmKtcBuyBusy = true;
+    try {
+      const prevLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
+      const res = await Ba(key, maxCan);
+      if (res === false || res === 0) return { ok: false, reason: "rejected", n: 0 };
+      const afterLdt = typeof N === "function" && key === "ldt" ? (N("misc", "ldt") | 0) : 0;
+      const bought = typeof res === "number" ? res : (key === "ldt" && afterLdt > prevLdt ? (afterLdt - prevLdt) : maxCan);
+      return { ok: bought > 0, n: bought, ldt: afterLdt };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err), n: 0 };
+    } finally {
+      window.__vlmKtcBuyBusy = false;
+    }
+  },
+  getKnbStatus: async function () {
+    if (typeof o === "undefined" || !o || !o.fac) return { ok: false, reason: "no_char" };
+    const price = typeof $4 === "number" ? $4 : 100000;
+    let gold = Number(o.gold) || 0, knb = Number(o.knb) || 0;
+    let used = typeof Ji === "function" ? (Ji().n | 0) : 0;
+    let limit = typeof q7 === "number" ? (q7 | 0) : 1000;
+    if (window.localGameAuth && typeof localTradeApi === "function" && typeof m0 === "number") {
+      try {
+        const res = await localTradeApi("/api/gold/exchange?slot=" + m0);
+        if (res && typeof res === "object") {
+          if (typeof res.gold === "number") gold = res.gold;
+          if (typeof res.balance === "number") knb = res.balance;
+          if (typeof res.used === "number") used = res.used | 0;
+          if (typeof res.limit === "number") limit = res.limit | 0;
+        }
+      } catch (_) {}
+    }
+    return { ok: true, gold: gold, knb: knb, used: used, limit: limit, price: price };
+  },
+  buyKnbBatch: async function (amount) {
+    if (typeof o === "undefined" || !o || !o.fac || typeof Ba !== "function") return { ok: false, reason: "no_fn" };
+    if (window.__vlmKnbBuyBusy) return { ok: false, reason: "busy" };
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "reward_busy" };
+    }
+    const limit = typeof q7 === "number" ? (q7 | 0) : 1000;
+    const amt = Math.max(1, Math.min(limit, Math.floor(Number(amount) || 0)));
+    const price = typeof $4 === "number" ? $4 : 100000;
+    if ((Number(o.gold) || 0) < amt * price) return { ok: false, reason: "not_enough_gold" };
+    window.__vlmKnbBuyBusy = true;
+    try {
+      const res = await Ba("knb", amt);
+      return { ok: Boolean(res && (typeof res !== "number" || res > 0)), bought: amt };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    } finally {
+      window.__vlmKnbBuyBusy = false;
+    }
+  }
+};
+
+window.__VLM_WORLD_BOSS__ = {
+  getStatus: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof localTradeApi !== "function" || typeof m0 !== "number") {
+      return { ok: false, reason: "not_ready" };
+    }
+    try {
+      const native = Boolean(window.localGameConfig && window.localGameConfig.worldBossNative === true);
+      const data = await localTradeApi((native ? "/api/world-boss/native/status?" : "/api/world-boss/status?") +
+        new URLSearchParams({ slot: m0, characterId: o.characterId }));
+      const boss = data && data.boss;
+      const live = Boolean(boss && boss.phase === "active" && data.serverNow < boss.endsAt);
+      const inArena = Boolean(
+        document.querySelector(".world-boss-native-hud") ||
+        (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
+      );
+      return {
+        ok: true,
+        enabled: Boolean(data && data.enabled),
+        native: native,
+        live: live,
+        phase: boss ? boss.phase : "none",
+        participating: Boolean(data && data.me && data.me.participating),
+        inArena: inArena
+      };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  leaveInstanceIfNeeded: function () {
+    if (typeof l === "undefined" || !l) return false;
+    let exited = false;
+    if (l.tower && typeof Cs === "function") { Cs(false); exited = true; }
+    if (l.dg && typeof Qt === "function") { Qt(); exited = true; }
+    if (l.sat && typeof zs === "function") { zs(); exited = true; }
+    return exited;
+  },
+  openAndJoin: async function () {
+    if (typeof N1 !== "function") return { ok: false, reason: "no_fn" };
+    this.leaveInstanceIfNeeded();
+    N1("world-boss");
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      const btn = document.getElementById("worldBossJoin");
+      if (btn && !btn.disabled) {
+        btn.click();
+        return { ok: true, joined: true };
+      }
+      if (document.getElementById("worldBossArena") || document.querySelector(".world-boss-native-hud")) {
+        return { ok: true, alreadyIn: true };
+      }
+    }
+    return { ok: false, reason: "join_btn_unavailable" };
+  },
+  closeArenaIfEnded: function () {
+    try {
+      if (typeof worldBossPresence !== "undefined" && worldBossPresence && typeof worldBossPresence.stop === "function") {
+        worldBossPresence.stop();
+      }
+      if (typeof worldBossBattle !== "undefined" && worldBossBattle && typeof worldBossBattle.close === "function") {
+        worldBossBattle.close();
+      }
+      return { ok: true };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('vlmAPI', {
   checkUpdate: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
+  minimizeToTray: () => ipcRenderer.invoke('window:minimizeToTray'),
   onUpdaterStatus: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('updater:status', listener);

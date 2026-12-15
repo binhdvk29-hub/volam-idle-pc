@@ -11,10 +11,12 @@
   let activeAutoModalTab = 0;
   const webviewMap = new Map(); // tabIndex -> <webview>
   const telemetryMap = new Map(); // tabIndex -> last telemetry
-  const tabPowered = Array(8).fill(false); // Mặc định tắt (chờ Bật Tab / Bật tất cả bên ngoài)
+  const tabPowered = Array(4).fill(false); // Mặc định tắt (chờ Bật Tab / Bật tất cả bên ngoài)
   const tabStartTimers = new Map();
+  const tabMaintTimers = new Map();
   const tabStopping = new Set();
   const tabStopCleanups = new Map();
+  const MAINT_RETRY_MS = 45000;
 
   // DOM refs
   const tabCountSelect = document.getElementById('tabCountSelect');
@@ -58,6 +60,7 @@
   const apQuest = document.getElementById('apQuest');
   const apDungeon = document.getElementById('apDungeon');
   const apWeeklyBoss = document.getElementById('apWeeklyBoss');
+  const apWorldBossHk = document.getElementById('apWorldBossHk');
   const apAfterDaily = document.getElementById('apAfterDaily');
   const apFarmMap = document.getElementById('apFarmMap');
   const apMainSkill = document.getElementById('apMainSkill');
@@ -69,9 +72,13 @@
   const evChristmasTree = document.getElementById('evChristmasTree');
   const apAutoRewards = document.getElementById('apAutoRewards');
   const apAssassinBoat = document.getElementById('apAssassinBoat');
+  const apAutoLdt = document.getElementById('apAutoLdt');
+  const apAutoBuyLdt = document.getElementById('apAutoBuyLdt');
+  const apBuyKnbQty = document.getElementById('apBuyKnbQty');
 
   // Update controls
   const openUpdateBtn = document.getElementById('openUpdateBtn');
+  const minimizeTrayBtn = document.getElementById('minimizeTrayBtn');
   const updateAlertBadge = document.getElementById('updateAlertBadge');
   const updateStatusBox = document.getElementById('updateStatusBox');
   const downloadUpdateBtn = document.getElementById('downloadUpdateBtn');
@@ -80,7 +87,7 @@
 
   // ==================== INIT ====================
   const ver = await window.vlmAPI.getVersion();
-  appVersionBadge.textContent = `PC v${ver} • v622`;
+  appVersionBadge.textContent = `v${ver}`;
 
   config = await window.vlmAPI.loadConfig();
   if (config.viewMode === 'ultra-light') {
@@ -102,7 +109,7 @@
   // ==================== DROPDOWNS & TAB STRIP ====================
   function renderAutoTabStrip() {
     apTabStrip.innerHTML = '';
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 4; i++) {
       const tab = config.tabs[i];
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -130,14 +137,14 @@
     GAME_DATA.FARM_MAPS.forEach((m) => {
       const opt = document.createElement('option');
       opt.value = `${m.zone}:${m.alt}`;
-      opt.textContent = `[${m.levelRange}] ${m.name} (${m.type}) — ${m.zone}:${m.alt}`;
+      opt.textContent = `[${m.levelRange}] ${m.name} (${m.type})`;
       apFarmMap.appendChild(opt);
     });
 
     apMainSkill.innerHTML = '';
     const emptyOpt = document.createElement('option');
     emptyOpt.value = '';
-    emptyOpt.textContent = '— Tự động / Mặc định (RANGED) —';
+    emptyOpt.textContent = '— Tự động / Mặc định (Đánh xa) —';
     apMainSkill.appendChild(emptyOpt);
 
     const grp150 = document.createElement('optgroup');
@@ -145,7 +152,8 @@
     GAME_DATA.SKILLS_150.forEach((s) => {
       const opt = document.createElement('option');
       opt.value = s.name;
-      opt.textContent = `[150 • ${s.range}] ${s.name} (${s.sect})`;
+      const rangeText = s.range === 'MELEE' ? 'Cận chiến' : 'Đánh xa';
+      opt.textContent = `[150 • ${rangeText}] ${s.name} (${s.sect})`;
       grp150.appendChild(opt);
     });
     apMainSkill.appendChild(grp150);
@@ -155,7 +163,8 @@
     GAME_DATA.SKILLS_90.forEach((s) => {
       const opt = document.createElement('option');
       opt.value = s.name;
-      opt.textContent = `[90 • ${s.range}] ${s.name} (${s.sect})`;
+      const rangeText = s.range === 'MELEE' ? 'Cận chiến' : 'Đánh xa';
+      opt.textContent = `[90 • ${rangeText}] ${s.name} (${s.sect})`;
       grp90.appendChild(opt);
     });
     apMainSkill.appendChild(grp90);
@@ -181,7 +190,7 @@
   function updateAllAutoButtonLabel() {
     const activeTabs = config.tabs.slice(0, config.tabCount);
     const anyOn = activeTabs.some((t) => t.autopilot?.enabled);
-    toggleAllAutoBtn.textContent = anyOn ? 'Auto Tất Cả: BẬT' : 'Auto Tất Cả: TẮT';
+    toggleAllAutoBtn.textContent = anyOn ? 'Tự động Tất Cả: BẬT' : 'Tự động Tất Cả: TẮT';
     toggleAllAutoBtn.classList.toggle('active', anyOn);
   }
 
@@ -258,7 +267,7 @@
         <div class="tab-meta">
           <span class="status-dot ${powered ? '' : 'stopped'}" id="dot_${index}"></span>
           <span class="tab-title" id="title_${index}">Tab ${index + 1}</span>
-          <span class="tab-stats" id="stats_${index}">${powered ? 'Đang kết nối...' : 'Đã tắt (Offline)'}</span>
+          <span class="tab-stats" id="stats_${index}">${powered ? 'Đang kết nối...' : 'Đã tắt'}</span>
         </div>
         <div class="tab-controls">
           <div class="zoom-pill" title="Thu phóng giao diện game tab này (%)">
@@ -270,9 +279,10 @@
             <button class="btn-mini btn-tab-power on ${powered ? 'active' : ''}" id="powerOnBtn_${index}" title="Mở &amp; đăng nhập Tab ${index + 1}">Bật Tab</button>
             <button class="btn-mini btn-tab-power off ${powered ? '' : 'active'}" id="powerOffBtn_${index}" title="Tắt &amp; giải phóng Tab ${index + 1}">Tắt Tab</button>
           </div>
-          <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Auto tab này">Auto</button>
+          <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Tự động hoá tab này">Tự động</button>
           <button class="btn-mini ${tab.ultraLight ? 'ultra-on' : ''}" id="ultraBtn_${index}" title="Bật/Tắt chế độ Siêu nhẹ cho tab này">Siêu nhẹ</button>
-          <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc (#bSellTown)">Bán</button>
+          <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc">Bán</button>
+          <button class="btn-mini ${tab.muted ? 'on' : ''}" id="muteBtn_${index}" title="Bật/Tắt âm thanh tab này">${tab.muted ? '🔇' : '🔊'}</button>
           <button class="btn-mini" id="reloadBtn_${index}" title="Tải lại tab">↻</button>
           <button class="btn-mini" id="focusBtn_${index}" title="Phóng to tab này">⤢</button>
         </div>
@@ -315,17 +325,30 @@
       const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
       if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
       try {
-        wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight));
+        wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight || config.tabs[index]?.muted));
       } catch (_) {}
       applyTabZoom(index);
       injectIntoWebview(index);
     });
+    wv.addEventListener('did-fail-load', (e) => {
+      if (!isTabPowered(index) || e?.isMainFrame === false || e?.errorCode === -3) return;
+      scheduleMaintRetry(index, 'Mất kết nối máy chủ — thử lại sau 45s');
+    });
     wv.addEventListener('did-finish-load', () => {
       const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
       if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
+      clearMaintRetry(index);
       applyTabZoom(index);
       setTimeout(() => applyTabZoom(index), 150);
       injectIntoWebview(index);
+      wv.executeJavaScript("(() => (document.title || '') + '\\n' + (document.body?.innerText?.slice(0, 180) || ''))()")
+        .then((snippet) => {
+          if (!isTabPowered(index)) return;
+          if (/bảo trì|maintenance|503|service unavailable/i.test(String(snippet || ''))) {
+            scheduleMaintRetry(index, 'Máy chủ bảo trì — thử lại sau 45s');
+          }
+        })
+        .catch(() => {});
     });
 
     card.querySelector(`#powerOnBtn_${index}`).addEventListener('click', () => {
@@ -372,7 +395,16 @@
       wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.triggerQuickAction("sell")').catch(() => {});
     });
 
+    card.querySelector(`#muteBtn_${index}`).addEventListener('click', async () => {
+      const t = config.tabs[index];
+      if (!t) return;
+      t.muted = !t.muted;
+      refreshTabHeaderStatic(index);
+      await window.vlmAPI.saveConfig(config);
+    });
+
     card.querySelector(`#reloadBtn_${index}`).addEventListener('click', () => {
+      clearMaintRetry(index);
       if (!isTabPowered(index)) setTabPower(index, true);
       else wv.reload();
     });
@@ -397,7 +429,37 @@
     return Boolean(tabPowered[index]);
   }
 
+  function clearMaintRetry(index) {
+    const timer = tabMaintTimers.get(index);
+    if (timer) {
+      clearTimeout(timer);
+      tabMaintTimers.delete(index);
+    }
+  }
+
+  function scheduleMaintRetry(index, statusMsg) {
+    clearMaintRetry(index);
+    if (!isTabPowered(index)) return;
+    const stats = document.getElementById(`stats_${index}`);
+    if (stats) stats.textContent = statusMsg || 'Máy chủ bảo trì — thử lại sau 45s';
+    const timer = setTimeout(() => {
+      tabMaintTimers.delete(index);
+      if (!isTabPowered(index)) return;
+      const wv = webviewMap.get(index);
+      if (wv) {
+        try {
+          if (typeof wv.loadURL === 'function') wv.loadURL(GAME_URL);
+          else wv.reload();
+        } catch (_) {
+          try { wv.reload(); } catch (__) {}
+        }
+      }
+    }, MAINT_RETRY_MS);
+    tabMaintTimers.set(index, timer);
+  }
+
   function cancelPendingStop(index) {
+    clearMaintRetry(index);
     const cleanup = tabStopCleanups.get(index);
     if (cleanup) {
       tabStopCleanups.delete(index);
@@ -424,7 +486,7 @@
     refreshTabHeaderStatic(index);
     renderSingleTabBar();
     const stats = document.getElementById(`stats_${index}`);
-    if (stats) stats.textContent = statusText || 'Đã tắt (Offline)';
+    if (stats) stats.textContent = statusText || 'Đã tắt';
   }
 
   function setTabPower(index, powered) {
@@ -437,6 +499,7 @@
 
     const wv = webviewMap.get(index);
     if (powered) {
+      clearMaintRetry(index);
       cancelPendingStop(index);
       tabPowered[index] = true;
       refreshTabHeaderStatic(index);
@@ -460,14 +523,14 @@
 
     if (tabStopping.has(index)) return;
     if (!tabPowered[index]) {
-      finalizeStopTab(index, 'Đã tắt (Offline)');
+      finalizeStopTab(index, 'Đã tắt');
       return;
     }
 
     tabPowered[index] = false;
     const curUrl = wv ? (typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '')) : '';
     if (!wv || !curUrl || curUrl === 'about:blank') {
-      finalizeStopTab(index, 'Đã tắt (Offline)');
+      finalizeStopTab(index, 'Đã tắt');
       return;
     }
 
@@ -479,7 +542,7 @@
       finalizeStopTab(index, 'Đã tắt (Đã đồng bộ)');
     };
     const timer = setTimeout(() => {
-      finalizeStopTab(index, 'Đã tắt (Offline)');
+      finalizeStopTab(index, 'Đã tắt');
     }, 12000);
     wv.addEventListener('did-start-loading', onReloadAfterLogout);
     tabStopCleanups.set(index, () => {
@@ -490,11 +553,11 @@
     wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.gracefulExitGame()')
       .then((res) => {
         if (!res || !res.triggered) {
-          finalizeStopTab(index, 'Đã tắt (Offline)');
+          finalizeStopTab(index, 'Đã tắt');
         }
       })
       .catch(() => {
-        finalizeStopTab(index, 'Đã tắt (Offline)');
+        finalizeStopTab(index, 'Đã tắt');
       });
   }
 
@@ -510,14 +573,14 @@
         const timer = setTimeout(() => {
           tabStartTimers.delete(i);
           if (i < config.tabCount) setTabPower(i, true);
-        }, i * 180);
+        }, i * 1800);
         tabStartTimers.set(i, timer);
       }
     }
   }
 
   function stopAllTabs() {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 4; i++) {
       if (tabStartTimers.has(i)) {
         clearTimeout(tabStartTimers.get(i));
         tabStartTimers.delete(i);
@@ -600,12 +663,17 @@
     const autoBtn = document.getElementById(`autoBtn_${index}`);
     if (autoBtn) {
       autoBtn.classList.toggle('on', Boolean(tab.autopilot.enabled));
-      autoBtn.textContent = tab.autopilot.enabled ? 'Auto: ON' : 'Auto';
+      autoBtn.textContent = tab.autopilot.enabled ? 'Tự động: BẬT' : 'Tự động';
     }
     const ultraBtn = document.getElementById(`ultraBtn_${index}`);
     if (ultraBtn) {
       ultraBtn.classList.toggle('ultra-on', Boolean(tab.ultraLight));
-      ultraBtn.textContent = tab.ultraLight ? 'Siêu nhẹ: ON' : 'Siêu nhẹ';
+      ultraBtn.textContent = tab.ultraLight ? 'Siêu nhẹ: BẬT' : 'Siêu nhẹ';
+    }
+    const muteBtn = document.getElementById(`muteBtn_${index}`);
+    if (muteBtn) {
+      muteBtn.classList.toggle('on', Boolean(tab.muted));
+      muteBtn.textContent = tab.muted ? '🔇' : '🔊';
     }
     const card = webviewGrid.querySelector(`.tab-card[data-index="${index}"]`);
     if (card) {
@@ -643,13 +711,13 @@
         dot.classList.add('stopped');
       }
       if (title) title.textContent = `Tab ${index + 1} — ${tab.label || 'Tài khoản ' + (index + 1)}`;
-      if (stats) stats.textContent = 'Đã tắt (Offline)';
+      if (stats) stats.textContent = 'Đã tắt';
     }
 
     const wv = webviewMap.get(index);
     if (wv) {
       try {
-        wv.setAudioMuted(!powered || Boolean(tab.ultraLight));
+        wv.setAudioMuted(!powered || Boolean(tab.ultraLight) || Boolean(tab.muted));
       } catch (_) {}
     }
     if (powered && tab.ultraLight) {
@@ -831,7 +899,7 @@
       <div class="ultra-card">
         <div class="ultra-head">
           <span class="ultra-badge">⚡ SIÊU NHẸ • TAB ${index + 1}</span>
-          <span class="ultra-auto-tag ${autoOn ? 'on' : ''}">${autoOn ? 'AUTO: BẬT' : 'AUTO: TẮT'}</span>
+          <span class="ultra-auto-tag ${autoOn ? 'on' : ''}">${autoOn ? 'TỰ ĐỘNG: BẬT' : 'TỰ ĐỘNG: TẮT'}</span>
         </div>
         <div class="ultra-top-split">
           <div class="ultra-hero-panel">
@@ -882,7 +950,7 @@
           </select>
         </td>
         <td>
-          <button class="btn-mini" data-clear-session="${i}" title="Xóa cookie & localStorage riêng của tab này">Xóa phiên</button>
+          <button class="btn-mini" data-clear-session="${i}" title="Đăng xuất tài khoản đang lưu ở tab này">Đăng xuất</button>
         </td>
       </tr>
     `).join('');
@@ -892,11 +960,11 @@
         <thead>
           <tr>
             <th>Tab</th>
-            <th>Nhãn gợi nhớ</th>
-            <th>Username</th>
-            <th>Password</th>
+            <th>Tên gợi nhớ</th>
+            <th>Tài khoản</th>
+            <th>Mật khẩu</th>
             <th>Nhân vật</th>
-            <th>Phiên</th>
+            <th>Phiên đăng nhập</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -908,7 +976,7 @@
         const idx = Number(btn.dataset.clearSession);
         const res = await window.vlmAPI.clearTabSession(idx);
         if (res.ok) {
-          btn.textContent = 'Đã xóa';
+          btn.textContent = 'Đã đăng xuất';
           const wv = webviewMap.get(idx);
           if (wv && isTabPowered(idx)) wv.reload();
         }
@@ -919,7 +987,7 @@
   }
 
   function readAccountsFormIntoConfig() {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 4; i++) {
       const q = (f) => accountsTableWrap.querySelector(`[data-acc-field="${f}"][data-idx="${i}"]`);
       if (!q('label')) continue;
       config.tabs[i].label = q('label').value.trim() || `Tài khoản ${i + 1}`;
@@ -964,6 +1032,7 @@
     apQuest.checked = ap.doQuestHelper !== false;
     apDungeon.checked = ap.doDungeon !== false;
     apWeeklyBoss.checked = ap.doWeeklyBoss !== false;
+    apWorldBossHk.checked = ap.doWorldBossHk !== false;
     apAfterDaily.value = ap.afterDailyMode || 'farm';
     apFarmMap.value = ap.farmAutoByLevel
       ? GAME_DATA.FARM_MAP_AUTO_TOKEN
@@ -977,6 +1046,9 @@
     evChristmasTree.checked = Boolean(ap.evChristmasTree);
     apAutoRewards.checked = Boolean(ap.autoRewards);
     apAssassinBoat.checked = ap.doAssassinBoat !== false;
+    apAutoLdt.checked = ap.autoUseLdt !== false;
+    apAutoBuyLdt.checked = Boolean(ap.autoBuyLdt);
+    apBuyKnbQty.value = String(Math.min(1000, Math.max(0, Number(ap.autoBuyKnbQty) || 0)));
   }
 
   function collectAutoForm() {
@@ -1007,6 +1079,7 @@
       doQuestHelper: apQuest.checked,
       doDungeon: apDungeon.checked,
       doWeeklyBoss: apWeeklyBoss.checked,
+      doWorldBossHk: apWorldBossHk.checked,
       afterDailyMode: apAfterDaily.value,
       farmAutoByLevel: isAutoLevel,
       farmZone,
@@ -1019,14 +1092,17 @@
       evChristmasBoss: evChristmasBoss.checked,
       evChristmasTree: evChristmasTree.checked,
       autoRewards: apAutoRewards.checked,
-      doAssassinBoat: apAssassinBoat.checked
+      doAssassinBoat: apAssassinBoat.checked,
+      autoUseLdt: apAutoLdt.checked || apAutoBuyLdt.checked,
+      autoBuyLdt: apAutoBuyLdt.checked,
+      autoBuyKnbQty: Math.min(1000, Math.max(0, Math.floor(Number(apBuyKnbQty.value) || 0)))
     };
   }
 
   // ==================== EVENTS ====================
   function bindEvents() {
     tabCountSelect.addEventListener('change', async () => {
-      config.tabCount = Number(tabCountSelect.value);
+      config.tabCount = Math.min(4, Math.max(1, Number(tabCountSelect.value) || 4));
       renderGrid();
       await persistAndPushAll();
     });
@@ -1096,6 +1172,11 @@
     document.getElementById('openUpdateBtn').addEventListener('click', () => {
       updateModal.classList.remove('hidden');
     });
+    if (minimizeTrayBtn) {
+      minimizeTrayBtn.addEventListener('click', () => {
+        window.vlmAPI.minimizeToTray?.().catch(() => {});
+      });
+    }
 
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1133,7 +1214,7 @@
     if (clearWebCacheBtn) {
       clearWebCacheBtn.addEventListener('click', async () => {
         const confirmed = window.confirm(
-          'Xoá toàn bộ lịch sử web và bộ nhớ đệm (Cache) của tất cả 8 tab?\n\nLưu ý: Tài khoản đã lưu và phiên đăng nhập vẫn được giữ nguyên.'
+          'Xoá toàn bộ lịch sử web và dữ liệu tạm của tất cả 4 tab?\n\nLưu ý: Tài khoản đã lưu và phiên đăng nhập vẫn được giữ nguyên.'
         );
         if (!confirmed) return;
 
@@ -1147,7 +1228,7 @@
             } catch (_) {}
           }
           const res = await window.vlmAPI.clearWebCache();
-          clearWebCacheBtn.textContent = res && res.ok ? 'Đã xoá Cache & lịch sử ✓' : 'Xoá thất bại';
+          clearWebCacheBtn.textContent = res && res.ok ? 'Đã xoá lịch sử & dữ liệu tạm ✓' : 'Xoá thất bại';
         } catch (_) {
           clearWebCacheBtn.textContent = 'Xoá thất bại';
         } finally {
@@ -1164,8 +1245,8 @@
       if (!res.ok || !res.data) return;
       const list = Array.isArray(res.data) ? res.data : res.data.accounts;
       if (!Array.isArray(list)) return;
-      list.slice(0, 8).forEach((item, i) => {
-        const idx = typeof item.index === 'number' && item.index >= 0 && item.index < 8 ? item.index : i;
+      list.slice(0, 4).forEach((item, i) => {
+        const idx = typeof item.index === 'number' && item.index >= 0 && item.index < 4 ? item.index : i;
         config.tabs[idx].label = item.label || config.tabs[idx].label;
         config.tabs[idx].username = item.username || '';
         config.tabs[idx].password = item.password || '';
@@ -1205,7 +1286,7 @@
       const common = collectAutoForm();
       const ultraAll = apUltraLight.checked;
       const zoomAll = clampZoom(apZoomPercent.value);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 4; i++) {
         config.tabs[i].ultraLight = ultraAll;
         config.tabs[i].zoomPercent = zoomAll;
         config.tabs[i].autopilot = {

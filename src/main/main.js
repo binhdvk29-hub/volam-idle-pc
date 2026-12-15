@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -10,6 +10,10 @@ const CHROME_WIN_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
 
 let mainWindow = null;
+let appTray = null;
+let isQuitting = false;
+
+const MAX_TAB_COUNT = 4;
 
 function getConfigPath() {
   return path.join(app.getPath('userData'), CONFIG_FILENAME);
@@ -21,7 +25,7 @@ function createDefaultConfig() {
     layout: 'grid-2x2', // 'single' | 'grid-2x2' | 'grid-4col'
     fpsLimit: 30,       // 30 | 60
     viewMode: 'normal', // 'normal' | 'compact' | 'hide-map' | 'ultra-light'
-    tabs: Array.from({ length: 8 }, (_, i) => createDefaultTab(i))
+    tabs: Array.from({ length: MAX_TAB_COUNT }, (_, i) => createDefaultTab(i))
   };
 }
 
@@ -33,7 +37,7 @@ function loadConfig() {
     const raw = fs.readFileSync(cfgPath, 'utf-8');
     const parsed = JSON.parse(raw);
     const merged = { ...fallback, ...parsed };
-    const tabs = Array.from({ length: 8 }, (_, i) => {
+    const tabs = Array.from({ length: MAX_TAB_COUNT }, (_, i) => {
       const def = createDefaultTab(i);
       const saved = Array.isArray(parsed.tabs) ? parsed.tabs[i] : null;
       if (!saved) return def;
@@ -44,6 +48,7 @@ function loadConfig() {
         id: `tab_${i}`,
         characterSlot: [0, 1, 2].includes(Number(saved.characterSlot)) ? Number(saved.characterSlot) : 0,
         ultraLight: Boolean(saved.ultraLight),
+        muted: Boolean(saved.muted),
         zoomPercent: Math.min(150, Math.max(30, Number(saved.zoomPercent) || 100)),
         autopilot: {
           ...def.autopilot,
@@ -52,7 +57,7 @@ function loadConfig() {
       };
     });
     merged.tabs = tabs;
-    merged.tabCount = Math.min(8, Math.max(1, Number(merged.tabCount) || 4));
+    merged.tabCount = Math.min(MAX_TAB_COUNT, Math.max(1, Number(merged.tabCount) || 4));
     merged.fpsLimit = Number(merged.fpsLimit) === 60 ? 60 : 30;
     return merged;
   } catch (err) {
@@ -64,8 +69,13 @@ function loadConfig() {
 function saveConfig(cfg) {
   const cfgPath = getConfigPath();
   try {
+    const safeCfg = {
+      ...cfg,
+      tabCount: Math.min(MAX_TAB_COUNT, Math.max(1, Number(cfg?.tabCount) || 4)),
+      tabs: Array.isArray(cfg?.tabs) ? cfg.tabs.slice(0, MAX_TAB_COUNT) : []
+    };
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
-    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf-8');
+    fs.writeFileSync(cfgPath, JSON.stringify(safeCfg, null, 2), 'utf-8');
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err) };
@@ -73,7 +83,7 @@ function saveConfig(cfg) {
 }
 
 function configurePartitions() {
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < MAX_TAB_COUNT; i++) {
     const part = session.fromPartition(`persist:tab_${i}`);
     part.setUserAgent(CHROME_WIN_UA);
   }
@@ -86,7 +96,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#0E1412',
-    title: 'Võ Lâm Idle Manager (PC v622)',
+    title: 'Đông Sơn Tái Khởi',
     icon: path.join(__dirname, '../../assets/icon.ico'),
     autoHideMenuBar: true,
     webPreferences: {
@@ -108,6 +118,42 @@ function createMainWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function setupTray() {
+  if (appTray) return;
+  try {
+    const iconPath = path.join(__dirname, '../../assets/icon.png');
+    const img = nativeImage.createFromPath(iconPath);
+    if (img.isEmpty()) return;
+    appTray = new Tray(img.resize({ width: 16, height: 16 }));
+    appTray.setToolTip('Đông Sơn Tái Khởi');
+    const showApp = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    };
+    appTray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Mở Đông Sơn Tái Khởi', click: showApp },
+      {
+        label: 'Thu gọn xuống khay',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Thoát hẳn',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ]));
+    appTray.on('click', showApp);
+    appTray.on('double-click', showApp);
+  } catch (_) {}
 }
 
 function sendUpdaterEvent(payload) {
@@ -175,7 +221,7 @@ function registerIpc() {
 
   ipcMain.handle('session:clearTab', async (_e, tabIndex) => {
     const idx = Number(tabIndex);
-    if (Number.isNaN(idx) || idx < 0 || idx > 7) return { ok: false, error: 'Tab không hợp lệ' };
+    if (Number.isNaN(idx) || idx < 0 || idx >= MAX_TAB_COUNT) return { ok: false, error: 'Tab không hợp lệ' };
     try {
       const part = session.fromPartition(`persist:tab_${idx}`);
       await part.clearStorageData();
@@ -189,7 +235,7 @@ function registerIpc() {
   ipcMain.handle('session:clearWebCache', async () => {
     try {
       const targets = [session.defaultSession];
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < MAX_TAB_COUNT; i++) {
         targets.push(session.fromPartition(`persist:tab_${i}`));
       }
       for (const s of targets) {
@@ -212,7 +258,7 @@ function registerIpc() {
           wc.clearHistory();
         }
       }
-      return { ok: true, clearedTabs: 8 };
+      return { ok: true, clearedTabs: MAX_TAB_COUNT };
     } catch (err) {
       return { ok: false, error: String(err) };
     }
@@ -220,9 +266,9 @@ function registerIpc() {
 
   ipcMain.handle('accounts:exportJson', async (_e, accountsPayload) => {
     const res = await dialog.showSaveDialog(mainWindow, {
-      title: 'Lưu danh sách tài khoản (JSON)',
-      defaultPath: 'volam-idle-accounts.json',
-      filters: [{ name: 'JSON Files', extensions: ['json'] }]
+      title: 'Xuất danh sách tài khoản',
+      defaultPath: 'dong-son-tai-khoi-tai-khoan.json',
+      filters: [{ name: 'Tệp danh sách tài khoản', extensions: ['json'] }]
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
     try {
@@ -235,9 +281,9 @@ function registerIpc() {
 
   ipcMain.handle('accounts:importJson', async () => {
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: 'Nạp danh sách tài khoản (JSON)',
+      title: 'Nhập danh sách tài khoản',
       properties: ['openFile'],
-      filters: [{ name: 'JSON Files', extensions: ['json'] }]
+      filters: [{ name: 'Tệp danh sách tài khoản', extensions: ['json'] }]
     });
     if (res.canceled || !res.filePaths || !res.filePaths.length) {
       return { ok: false, canceled: true };
@@ -276,6 +322,14 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('window:minimizeToTray', () => {
+    setupTray();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.hide();
+    }
+    return { ok: true };
+  });
+
   ipcMain.handle('updater:install', () => {
     autoUpdater.quitAndInstall();
     return { ok: true };
@@ -285,17 +339,28 @@ function registerIpc() {
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (appTray) {
+    try { appTray.destroy(); } catch (_) {}
+    appTray = null;
+  }
+});
+
 app.whenReady().then(() => {
   configurePartitions();
   registerIpc();
   setupAutoUpdater();
   createMainWindow();
+  setupTray();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    else if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' && isQuitting) app.quit();
+  else if (process.platform !== 'darwin') app.quit();
 });

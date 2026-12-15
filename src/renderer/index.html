@@ -3,18 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Võ Lâm Idle Manager — PC v622</title>
+  <title>Đông Sơn Tái Khởi</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- THANH ĐIỀU KHIỂN CHÍNH (CỔ PHONG KIM NGỌC) -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-emblem">VL</div>
-      <div class="brand-text">
-        <h1>VÕ LÂM IDLE MANAGER</h1>
-        <span id="appVersionBadge" class="version-badge">PC v1.0.0 • v622</span>
+    <div class="brand" aria-label="Đông Sơn Tái Khởi">
+      <div class="brand-calligraphy">
+        <svg class="brand-calligraphy-svg" width="220" height="30" viewBox="0 0 232 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="dstkGoldInk" x1="0" y1="0" x2="1" y2="0.8">
+              <stop offset="0%" stop-color="#FFF2BF" />
+              <stop offset="55%" stop-color="#F0C674" />
+              <stop offset="100%" stop-color="#B97320" />
+            </linearGradient>
+          </defs>
+          <path d="M6 22 C 64 11, 148 11, 222 19" stroke="#F4D598" stroke-opacity="0.18" stroke-width="11" fill="none" stroke-linecap="round" />
+          <text x="4" y="23" fill="url(#dstkGoldInk)" font-family="'Palatino Linotype', Georgia, serif" font-size="22" font-style="italic" font-weight="800" letter-spacing="0.9">Đông Sơn Tái Khởi</text>
+        </svg>
+        <span id="appVersionBadge" class="version-badge">v1.0.0</span>
       </div>
+      <svg class="imperial-seal" width="32" height="32" viewBox="0 0 36 36" aria-label="Ấn Triện Hoàng Gia">
+        <defs>
+          <linearGradient id="dstkSealBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#C93326" />
+            <stop offset="100%" stop-color="#7F140E" />
+          </linearGradient>
+        </defs>
+        <rect x="2" y="2" width="32" height="32" rx="4" fill="url(#dstkSealBg)" stroke="#F4D598" stroke-opacity="0.45" stroke-width="1" />
+        <rect x="4.5" y="4.5" width="27" height="27" rx="2.2" fill="none" stroke="#FDE8D7" stroke-opacity="0.85" stroke-width="1.3" />
+        <path d="M9 10 H27 M18 7 V29 M11 15 H25 M11 15 V25 H25 V15 M14.5 19 H21.5 M14.5 22.5 H21.5 M9 27.5 H14 M22 27.5 H27" stroke="#FDE8D7" stroke-width="1.5" stroke-linecap="square" fill="none" />
+      </svg>
     </div>
 
     <div class="toolbar-group">
@@ -25,10 +45,6 @@
           <option value="2">2 Tab</option>
           <option value="3">3 Tab</option>
           <option value="4" selected>4 Tab</option>
-          <option value="5">5 Tab</option>
-          <option value="6">6 Tab</option>
-          <option value="7">7 Tab</option>
-          <option value="8">8 Tab</option>
         </select>
       </label>
 
@@ -57,34 +73,35 @@
     </div>
 
     <div class="toolbar-actions">
-      <button id="toggleAllAutoBtn" class="btn-gold">Auto Tất Cả: TẮT</button>
-      <button id="openAccountsBtn" class="btn-jade">Tài Khoản (JSON)</button>
+      <button id="toggleAllAutoBtn" class="btn-gold">Tự động Tất Cả: TẮT</button>
+      <button id="openAccountsBtn" class="btn-jade">Tài Khoản</button>
       <button id="openAutoConfigBtn" class="btn-jade">Tuỳ Chọn</button>
       <button id="openUpdateBtn" class="btn-subtle btn-update-host" title="Kiểm tra cập nhật ứng dụng">
         Cập Nhật
         <span id="updateAlertBadge" class="update-alert-badge hidden" aria-hidden="true">!</span>
       </button>
+      <button id="minimizeTrayBtn" class="btn-subtle" title="Thu gọn cửa sổ chạy ngầm dưới khay hệ thống">Ẩn khay</button>
     </div>
   </header>
 
   <!-- THANH CHUYỂN TAB NHANH (CHỈ HIỆN KHI Ở CHẾ ĐỘ 1 TAB) -->
   <nav id="singleTabBar" class="single-tab-bar hidden"></nav>
 
-  <!-- LƯỚI CÁC Ô WEBVIEW -->
+  <!-- LƯỚI CÁC Ô GAME -->
   <main id="webviewGrid" class="webview-grid grid-2x2"></main>
 
-  <!-- MODAL KÍNH MỜ: QUẢN LÝ TÀI KHOẢN & JSON -->
+  <!-- CỬA SỔ QUẢN LÝ TÀI KHOẢN -->
   <div id="accountsModal" class="modal-backdrop hidden">
     <div class="glass-dialog dialog-wide">
       <div class="dialog-header">
-        <h2>Quản Lý Tài Khoản Đa Tab (persist:tab_0 → 7)</h2>
+        <h2>Quản Lý Tài Khoản</h2>
         <button class="btn-close" data-close="accountsModal">✕</button>
       </div>
       <div class="dialog-toolbar">
-        <button id="importJsonBtn" class="btn-gold">Nạp File JSON</button>
-        <button id="exportJsonBtn" class="btn-jade">Lưu Ra File JSON</button>
-        <button id="clearWebCacheBtn" class="btn-subtle" title="Xóa lịch sử duyệt web và bộ nhớ đệm (Cache) của tất cả 8 tab; giữ nguyên tài khoản đã lưu">Xoá lịch sử web &amp; Cache</button>
-        <span class="hint-text">Chỉ lưu tài khoản mỗi tab (cách ly cookie/localStorage). Bật/Tắt &amp; đăng nhập chọn trực tiếp ở thanh công cụ bên ngoài.</span>
+        <button id="importJsonBtn" class="btn-gold">Nhập danh sách</button>
+        <button id="exportJsonBtn" class="btn-jade">Xuất danh sách</button>
+        <button id="clearWebCacheBtn" class="btn-subtle" title="Xóa lịch sử duyệt web và dữ liệu tạm của tất cả 4 tab; giữ nguyên tài khoản đã lưu">Xoá lịch sử &amp; dữ liệu tạm</button>
+        <span class="hint-text">Mỗi tab lưu tách biệt một tài khoản. Bật/tắt và đăng nhập chọn trực tiếp ở thanh công cụ bên ngoài.</span>
       </div>
       <div id="accountsTableWrap" class="dialog-body scroll-area"></div>
       <div class="dialog-footer">
@@ -109,23 +126,23 @@
 
         <div class="section-title">Chế độ Chạy ẩn &amp; Bảo vệ màn hình</div>
         <div class="checkbox-grid">
-          <label class="chk"><input type="checkbox" id="apEnabled" /> Bật AutoPilot cho tab này</label>
-          <label class="chk"><input type="checkbox" id="apUltraLight" /> Chế độ Siêu nhẹ (tiết kiệm CPU/GPU)</label>
-          <label class="chk"><input type="checkbox" id="apStealth" /> Stealth Mode (ẩn modal khi auto bấm)</label>
-          <label class="chk"><input type="checkbox" id="apEnsureCombat" /> Luôn giữ chiến đấu Auto (#ctrlBtn)</label>
-          <label class="chk"><input type="checkbox" id="apAutoSell" /> Tự bán đồ không khớp lọc (#bSellTown)</label>
-          <label class="chk"><input type="checkbox" id="apAntiLagCorner" /> Tự thoát góc lag / kẹt tường (ziczac)</label>
+          <label class="chk"><input type="checkbox" id="apEnabled" /> Bật Tự động hoá cho tab này</label>
+          <label class="chk"><input type="checkbox" id="apUltraLight" /> Chế độ Siêu nhẹ</label>
+          <label class="chk"><input type="checkbox" id="apStealth" /> Ẩn các thao tác</label>
+          <label class="chk"><input type="checkbox" id="apEnsureCombat" /> Luôn giữ chiến đấu tự động</label>
+          <label class="chk"><input type="checkbox" id="apAutoSell" /> Tự bán đồ không khớp lọc</label>
+          <label class="chk"><input type="checkbox" id="apAntiLagCorner" /> Tự thoát góc lag / kẹt tường</label>
         </div>
         <div class="form-row">
           <label>Thời gian chờ thoát góc lag khi không gây sát thương (giây)</label>
           <input type="number" id="apAntiLagDelaySec" min="5" max="60" value="12" />
         </div>
         <div class="form-row">
-          <label>Tự đóng cửa sổ modal sau khi rảnh (giây)</label>
+          <label>Tự đóng bảng phụ sau khi rảnh (giây)</label>
           <input type="number" id="apIdleSec" min="0" max="120" value="12" />
         </div>
         <div class="form-row zoom-row">
-          <label>Thu phóng giao diện Tab (Zoom %)</label>
+          <label>Thu phóng giao diện Tab (%)</label>
           <div class="zoom-ctrl-box">
             <input type="range" id="apZoomRange" min="30" max="150" step="5" value="100" />
             <input type="number" id="apZoomPercent" min="30" max="150" step="5" value="100" />
@@ -159,15 +176,16 @@
           </div>
         </div>
         <div class="buff-cfg-hint">
-          Ưu tiên dùng bình có sẵn trong Hành trang trước; chỉ khi Hành trang hết (0 bình) mới tự mua theo SL đã chọn ở Kỳ Trân Các (bản v622 hiện mở bán Tiên Thảo Lộ 20 KNB; TTL Đặc Biệt &amp; Quế Hoa Tửu chỉ mua được nếu máy chủ mở bán trong KTC).
+          Ưu tiên dùng bình có sẵn trong Hành trang trước; chỉ khi Hành trang hết (0 bình) mới tự mua theo số lượng đã chọn ở Kỳ Trân Các (chỉ mua được vật phẩm máy chủ đang mở bán trong KTC).
         </div>
 
-        <div class="section-title">Thứ tự Hoạt động ngày (Chuẩn v622)</div>
+        <div class="section-title">Thứ tự Hoạt động ngày</div>
         <div class="checkbox-grid">
           <label class="chk"><input type="checkbox" id="apDailyGifts" /> 1. Điểm danh / Mốc cấp / Mở rương Phúc Duyên</label>
           <label class="chk"><input type="checkbox" id="apQuest" /> 2. Trợ thủ Dã Tẩu / Sát Thủ (đến 140 vòng / hết lượt ngày)</label>
           <label class="chk"><input type="checkbox" id="apDungeon" /> 3. Phó bản (Dược Vương Cốc / TBK / Hoàng Lăng)</label>
-          <label class="chk"><input type="checkbox" id="apWeeklyBoss" /> 4. Boss tuần (#wbClaim &amp; #wbGo)</label>
+          <label class="chk"><input type="checkbox" id="apWeeklyBoss" /> 4. Boss tuần</label>
+          <label class="chk"><input type="checkbox" id="apWorldBossHk" /> 5. Boss Hoàng Kim Thế Giới (12h &amp; 20h)</label>
         </div>
 
         <div class="section-title">Sau khi xong hoạt động ngày</div>
@@ -202,8 +220,8 @@
           <label>Chế độ né đòn khi Leo Tháp</label>
           <select id="apTowerKite">
             <option value="auto">Tự động theo chiêu chính (khuyên dùng)</option>
-            <option value="melee">Cận chiến (MELEE)</option>
-            <option value="ranged">Đánh xa (RANGED)</option>
+            <option value="melee">Cận chiến</option>
+            <option value="ranged">Đánh xa</option>
             <option value="corner">Ôm góc (đứng 1 trong 4 góc vuông bản đồ)</option>
             <option value="off">Tắt né đòn</option>
           </select>
@@ -213,7 +231,7 @@
           Lưu ý: 10 kỹ năng 120 (Đại Thừa Như Lai Chú, Đảo Hư Thiên, Mê Ảnh Tung, Hấp Tinh Yểm, Bế Nguyệt Phất Trần, Ngự Tuyết Ẩn, Hỗn Thiên Khí Công, Ma Âm Phệ Phách, Xuất Ứ Bất Nhiễm, Lưỡng Nghi Chân Khí) là kỹ năng hỗ trợ nên không chọn làm chiêu đánh chính.
         </div>
 
-        <div class="section-title">Hoạt động EV: Giáng Sinh Giang Hồ (Tự động)</div>
+        <div class="section-title">Sự kiện: Giáng Sinh Giang Hồ (Tự động)</div>
         <div class="checkbox-grid">
           <label class="chk"><input type="checkbox" id="evChristmasCheckIn" /> Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)</label>
           <label class="chk"><input type="checkbox" id="evChristmasEscort" /> Hộ tống — Nhận Chuông (tự chạy &amp; nhận 3 chuyến/ngày)</label>
@@ -221,20 +239,26 @@
           <label class="chk"><input type="checkbox" id="evChristmasTree" /> Cây Thông — tự nhận quà mốc đã mở (không tự góp Chuông)</label>
         </div>
         <div class="buff-cfg-hint">
-          Chạy ngầm qua API sự kiện (không mở cửa sổ, không gián đoạn luyện công). Boss Tuyết Ma yêu cầu nhận thưởng ít nhất 1 chuyến Hộ tống trong ngày — nên bật kèm mục Hộ tống.
+          Tự động chạy ngầm không mở bảng, không gián đoạn luyện công. Boss Tuyết Ma yêu cầu nhận thưởng ít nhất 1 chuyến Hộ tống trong ngày — nên bật kèm mục Hộ tống.
         </div>
 
         <div class="section-title">Tự động nâng cao (phần thưởng &amp; đồng hành)</div>
         <div class="checkbox-grid">
           <label class="chk"><input type="checkbox" id="apAutoRewards" /> Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu (Phần thưởng)</label>
           <label class="chk"><input type="checkbox" id="apAssassinBoat" /> Sau Dã Tẩu: đi nốt Sát Thủ (≤ 20 lệnh bài/ngày) &amp; thuyền Phong Lăng Độ</label>
+          <label class="chk"><input type="checkbox" id="apAutoLdt" /> Tự dùng Lệnh Bài Dã Tẩu khi hết lượt cơ bản (tối đa 5/ngày)</label>
+          <label class="chk"><input type="checkbox" id="apAutoBuyLdt" /> Hết Lệnh Bài trong túi: tự mua tại Kỳ Trân Các</label>
+        </div>
+        <div class="form-row">
+          <label>Tự đổi KNB mỗi ngày từ Bạc (100.000 lượng / KNB, 0 = tắt)</label>
+          <input type="number" id="apBuyKnbQty" min="0" max="1000" value="0" />
         </div>
         <div class="buff-cfg-hint">
           Phần thưởng chạy ngầm 30 phút/lần (tôn trọng giới hạn 20 Hồng Bao + 20 Đại Hồng Bao/ngày/tài khoản). Phó bản hiện dùng chế độ Phó Bản của game: tự đi lần lượt đến hết lượt rồi quay lại Luyện công.
         </div>
       </div>
       <div class="dialog-footer">
-        <button id="applyAllTabsAutoBtn" class="btn-jade">Áp Dụng Cho Tất Cả 8 Tab</button>
+        <button id="applyAllTabsAutoBtn" class="btn-jade">Áp Dụng Cho Tất Cả 4 Tab</button>
         <div class="spacer"></div>
         <button class="btn-subtle" data-close="autoModal">Đóng</button>
         <button id="saveSingleAutoBtn" class="btn-gold">Lưu Tab Này</button>
