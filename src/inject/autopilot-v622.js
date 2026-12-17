@@ -117,78 +117,101 @@
     lastMapCheckAt: 0,
     lastModeSwitchAt: 0,
     lastSellAt: 0,
+    expBaseline: null,
+    recoveryCount: 0,
+    manualPauseUntil: 0,
     lastActionText: 'Sẵn sàng',
     lastError: ''
   };
 
-  // ==================== FPS LIMITER (VSYNC LOCKED 30/60 FPS & SIÊU NHẸ) ====================
-  const nativeRAF = window.requestAnimationFrame.bind(window);
-  const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
-  let lastDeliveredRafTs = -Infinity;
-  let virtualRafId = -1;
-  const pendingRafMap = new Map(); // virtualId (< 0) -> { type: 'timer'|'raf', handle }
-
-  function getEffectiveFpsLimit() {
-    if (state.antiLagRunning) return 30;
-    if (state.inWeeklyBoss) return 30;
-    if (state.config.ultraLight) return 1.5;
-    if (state.config.isHiddenTab) return 12;
-    return Number(state.config.fpsLimit) || 60;
+  function isManualPaused() {
+    return Date.now() < (state.manualPauseUntil || 0);
   }
 
-  window.requestAnimationFrame = function (cb) {
-    const limit = getEffectiveFpsLimit();
-    if (limit >= 58) {
-      return nativeRAF(cb);
+  function formatPauseRemaining(ms) {
+    const sec = Math.max(1, Math.ceil(ms / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
+  }
+
+  // ==================== FPS LIMITER (VSYNC LOCKED 30/60 FPS & SIÊU NHẸ) ====================
+  if (!window.__pcStealthInstalled) {
+    const nativeRAF = window.requestAnimationFrame.bind(window);
+    const nativeCancelRAF = window.cancelAnimationFrame.bind(window);
+    let lastDeliveredRafTs = -Infinity;
+    let virtualRafId = -1;
+    const pendingRafMap = new Map(); // virtualId (< 0) -> { type: 'timer'|'raf', handle }
+
+    function getEffectiveFpsLimit() {
+      if (state.antiLagRunning) return 30;
+      if (state.inWeeklyBoss) return 30;
+      if (state.config.ultraLight) return 1.5;
+      if (state.config.isHiddenTab) return 12;
+      return Number(state.config.fpsLimit) || 60;
     }
 
-    const minInterval = 1000 / limit;
-    const vid = virtualRafId--;
+    const wrappedRAF = function (cb) {
+      const limit = getEffectiveFpsLimit();
+      if (limit >= 58) {
+        return nativeRAF(cb);
+      }
 
-    // Chế độ Siêu nhẹ (~1.5 FPS): dùng setTimeout để giảm tối đa số lần đánh thức JS
-    if (limit <= 5) {
-      const elapsed = performance.now() - (lastDeliveredRafTs > 0 ? lastDeliveredRafTs : 0);
-      const waitMs = Math.max(16, minInterval - elapsed);
-      const timer = setTimeout(() => {
+      const minInterval = 1000 / limit;
+      const vid = virtualRafId--;
+
+      // Chế độ Siêu nhẹ (~1.5 FPS): dùng setTimeout để giảm tối đa số lần đánh thức JS
+      if (limit <= 5) {
+        const elapsed = performance.now() - (lastDeliveredRafTs > 0 ? lastDeliveredRafTs : 0);
+        const waitMs = Math.max(16, minInterval - elapsed);
+        const timer = setTimeout(() => {
+          if (!pendingRafMap.has(vid)) return;
+          const nativeId = nativeRAF((ts) => {
+            pendingRafMap.delete(vid);
+            lastDeliveredRafTs = ts;
+            cb(ts);
+          });
+          pendingRafMap.set(vid, { type: 'raf', handle: nativeId });
+        }, waitMs);
+        pendingRafMap.set(vid, { type: 'timer', handle: timer });
+        return vid;
+      }
+
+      // 30 FPS / 12 FPS tab ẩn: chia nhịp trực tiếp trên nativeRAF theo vsync (không dùng setTimeout gây giật nhịp)
+      const pump = (ts) => {
         if (!pendingRafMap.has(vid)) return;
-        const nativeId = nativeRAF((ts) => {
+        if (ts - lastDeliveredRafTs >= minInterval - 2.0) {
           pendingRafMap.delete(vid);
           lastDeliveredRafTs = ts;
           cb(ts);
-        });
-        pendingRafMap.set(vid, { type: 'raf', handle: nativeId });
-      }, waitMs);
-      pendingRafMap.set(vid, { type: 'timer', handle: timer });
+        } else {
+          const nextId = nativeRAF(pump);
+          pendingRafMap.set(vid, { type: 'raf', handle: nextId });
+        }
+      };
+      const firstId = nativeRAF(pump);
+      pendingRafMap.set(vid, { type: 'raf', handle: firstId });
       return vid;
-    }
-
-    // 30 FPS / 12 FPS tab ẩn: chia nhịp trực tiếp trên nativeRAF theo vsync (không dùng setTimeout gây giật nhịp)
-    const pump = (ts) => {
-      if (!pendingRafMap.has(vid)) return;
-      if (ts - lastDeliveredRafTs >= minInterval - 2.0) {
-        pendingRafMap.delete(vid);
-        lastDeliveredRafTs = ts;
-        cb(ts);
-      } else {
-        const nextId = nativeRAF(pump);
-        pendingRafMap.set(vid, { type: 'raf', handle: nextId });
-      }
     };
-    const firstId = nativeRAF(pump);
-    pendingRafMap.set(vid, { type: 'raf', handle: firstId });
-    return vid;
-  };
 
-  window.cancelAnimationFrame = function (id) {
-    const entry = pendingRafMap.get(id);
-    if (entry) {
-      pendingRafMap.delete(id);
-      if (entry.type === 'timer') clearTimeout(entry.handle);
-      else nativeCancelRAF(entry.handle);
-      return;
+    const wrappedCancelRAF = function (id) {
+      const entry = pendingRafMap.get(id);
+      if (entry) {
+        pendingRafMap.delete(id);
+        if (entry.type === 'timer') clearTimeout(entry.handle);
+        else nativeCancelRAF(entry.handle);
+        return;
+      }
+      nativeCancelRAF(id);
+    };
+
+    if (typeof window.__VLM_MASK_NATIVE__ === 'function') {
+      window.__VLM_MASK_NATIVE__(wrappedRAF, 'requestAnimationFrame');
+      window.__VLM_MASK_NATIVE__(wrappedCancelRAF, 'cancelAnimationFrame');
     }
-    nativeCancelRAF(id);
-  };
+    window.requestAnimationFrame = wrappedRAF;
+    window.cancelAnimationFrame = wrappedCancelRAF;
+  }
 
   // ==================== BASE LAYOUT FIX (HIỂN THỊ ĐỦ TAB TRONG MANAGER) ====================
   function ensureBaseLayoutFix() {
@@ -392,7 +415,7 @@
   });
 
   function checkIdleAutoClose() {
-    if (state.busy || state.exitingGame) return;
+    if (state.busy || state.exitingGame || isManualPaused()) return;
     const idleSec = Number(state.config.autopilot.autoCloseIdleSec) || 12;
     if (idleSec <= 0) return;
     if (Date.now() - state.lastHumanAt < idleSec * 1000) return;
@@ -697,6 +720,24 @@
       phase = cnt ? `Đang tải (${cnt})` : 'Đang tải tài nguyên';
     }
 
+    let expPerHourPct = 0;
+    const curLvlNum = Number(s?.lvl ?? textOf('lv')) || 0;
+    const curXpPct = parseFloat(textOf('xpTxt')) || 0;
+    if (inGame && curLvlNum > 0) {
+      const totalLvlPct = curLvlNum * 100 + curXpPct;
+      const nowExp = Date.now();
+      if (!state.expBaseline || totalLvlPct < state.expBaseline.total) {
+        state.expBaseline = { total: totalLvlPct, at: nowExp };
+      } else {
+        const elapSec = (nowExp - state.expBaseline.at) / 1000;
+        if (elapSec >= 45) {
+          expPerHourPct = Math.max(0, Math.round(((totalLvlPct - state.expBaseline.total) / elapSec) * 3600));
+        }
+      }
+    } else if (!inGame) {
+      state.expBaseline = null;
+    }
+
     return {
       inGame,
       phase,
@@ -712,7 +753,12 @@
       power: textOf('pwS'),
       dtToday: live?.dtToday ?? s?.dt?.today ?? null,
       dtLimit: live?.dtLimit ?? 140,
+      dgAvailable: Boolean(live?.dgAvailable),
+      wbRemaining: live?.wb ? Math.max(0, (live.wbMax || 3) - (live.wb.tries | 0)) : null,
       kph: Math.round((Number(live?.kps) || 0) * 3600),
+      expPerHourPct,
+      recoveryCount: state.recoveryCount || 0,
+      manualPauseRemSec: Math.max(0, Math.ceil(((state.manualPauseUntil || 0) - Date.now()) / 1000)),
       warnings: buildWarnings(live),
       phucDuyen: s?.rw?.fd ?? null,
       wbTries: s?.rw?.wbTries ?? null,
@@ -800,28 +846,44 @@
     const eqNotice = document.getElementById('equipmentRecoveryNotice');
     if (eqNotice && isVisible(eqNotice)) {
       const sqlTxt = (document.getElementById('sqliteStatus')?.textContent || '').replace(/\s+/g, ' ').trim();
-      if (/không hợp lệ|trùng trang bị|đã bị xóa|thế hệ save đã đổi|không thể tự khôi phục|không còn uid|chưa xác nhận|revision đã đổi|phiên chơi đã kết thúc/i.test(sqlTxt)) {
+      if (/dữ liệu nhân vật nén.*không hợp lệ|trùng trang bị|đã bị xóa|danh tính nhân vật đã đổi|rương đã thay đổi|thế hệ save đã đổi|không thể tự khôi phục|không còn uid|phiên chơi đã kết thúc/i.test(sqlTxt)) {
         setAction(`Lỗi khôi phục trang bị: ${sqlTxt.slice(0, 60)}`);
         return true;
       }
       let lastEqAt = 0;
       let eqCnt = 0;
+      let eqWinStart = 0;
       try {
         lastEqAt = parseInt(sessionStorage.getItem('__vlm_equip_recover_at') || '0', 10) || 0;
         eqCnt = parseInt(sessionStorage.getItem('__vlm_equip_recover_cnt') || '0', 10) || 0;
+        eqWinStart = parseInt(sessionStorage.getItem('__vlm_equip_recover_win_start') || '0', 10) || 0;
       } catch (_) {}
-      if (eqCnt >= 2) {
-        setAction('Khôi phục trang bị 2 lần chưa xong — chờ kiểm tra');
-        return true;
+      if (!eqWinStart || now - eqWinStart > 600000) {
+        eqWinStart = now;
+        eqCnt = 0;
       }
-      if (now - lastEqAt < 25000) return true;
-      const eqBtn = Array.from(eqNotice.querySelectorAll('button')).find((b) => /khôi phục trang bị/i.test(b.textContent || ''));
+      if (eqCnt >= 4) {
+        if (now - lastEqAt < 90000) {
+          setAction('Khôi phục trang bị tạm nghỉ 90s trước khi thử lại');
+          return true;
+        }
+        eqWinStart = now;
+        eqCnt = 0;
+      }
+      const eqCooldownMs = eqCnt === 0 ? 0 : eqCnt === 1 ? 10000 : eqCnt === 2 ? 20000 : 35000;
+      if (lastEqAt && now - lastEqAt < eqCooldownMs) return true;
+      const eqBtns = Array.from(eqNotice.querySelectorAll('button'));
+      const eqBtn =
+        eqBtns.find((b) => /lưu bản gốc và khôi phục trang bị/i.test(b.textContent || '')) ||
+        eqBtns.find((b) => /khôi phục trang bị/i.test(b.textContent || ''));
       if (eqBtn) {
         try {
           sessionStorage.setItem('__vlm_equip_recover_at', String(now));
           sessionStorage.setItem('__vlm_equip_recover_cnt', String(eqCnt + 1));
+          sessionStorage.setItem('__vlm_equip_recover_win_start', String(eqWinStart));
         } catch (_) {}
-        setAction('Tự khôi phục sai lệch trang bị...');
+        state.recoveryCount++;
+        setAction('Tự lưu bản gốc và khôi phục trang bị...');
         safeClick(eqBtn);
       }
       return true;
@@ -933,6 +995,7 @@
     } catch (_) {}
     window.__VLM_GAME_ACTIONS__?.flushSaveQuick?.();
     state.emptyMapSince = 0;
+    state.recoveryCount++;
     setAction('Toàn map không có quái (10s) — tự tải lại tab...');
     try { location.reload(); } catch (_) {}
     return true;
@@ -977,6 +1040,7 @@
     }
 
     const recordReload = () => {
+      state.recoveryCount++;
       try {
         sessionStorage.setItem('__vlm_rw_reload_cnt', String(cnt + 1));
         sessionStorage.setItem('__vlm_rw_reload_at', String(now));
@@ -1300,7 +1364,8 @@
     // Tự nhận diện theo danh sách kỹ năng 90/150 trong VLM_GAME_DATA
     const data = window.VLM_GAME_DATA;
     if (data && ap.mainSkillName) {
-      const found = data.ALL_ATTACK_SKILLS.find((s) => s.name === ap.mainSkillName);
+      const targetName = String(ap.mainSkillName || '').trim().toLowerCase();
+      const found = data.ALL_ATTACK_SKILLS.find((s) => String(s.name || '').trim().toLowerCase() === targetName);
       if (found) return found.range;
     }
     return 'RANGED';
@@ -1388,13 +1453,33 @@
     state.antiLagStuckSince = 0;
   }
 
+  function confirmSellAskBoxIfVisible() {
+    const askBox = document.getElementById('askBox');
+    if (!askBox || !isVisible(askBox)) return false;
+    const txt = (askBox.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!/bán\s+\d+\s+món\s+đồ\s+thừa/i.test(txt)) return false;
+    const btns = Array.from(askBox.querySelectorAll('button'));
+    const okBtn =
+      btns.find((b) => /^\s*(bán|đồng ý|xác nhận|ok)\s*$/i.test(b.textContent || '')) ||
+      btns.find((b) => /bán|đồng ý|xác nhận/i.test(b.textContent || '') && !/huỷ|hủy|không|đóng/i.test(b.textContent || ''));
+    if (okBtn) {
+      safeClick(okBtn);
+      return true;
+    }
+    return false;
+  }
+
   async function checkAntiLagCorner() {
     const ap = state.config.autopilot;
-    if (!ap.antiLagCorner) {
+    if (!ap.antiLagCorner || isManualPaused()) {
       resetAntiLagTracker();
       return;
     }
     if (state.busy || state.antiLagRunning || !isInGame()) return;
+    if (document.querySelector('.world-boss-native-hud')) {
+      resetAntiLagTracker();
+      return;
+    }
 
     const save = readSaveState()?.save || null;
     const live = readLiveGameState(save);
@@ -1456,6 +1541,11 @@
     if (state.busy) return;
     if (!state.config.autopilot.enabled) return;
     if (!isInGame()) return;
+    if (isManualPaused()) {
+      resetAntiLagTracker();
+      setAction(`Tạm dừng thủ công (${formatPauseRemaining(state.manualPauseUntil - Date.now())})`);
+      return;
+    }
 
     state.busy = true;
     try {
@@ -1471,6 +1561,13 @@
       state.inWeeklyBoss = Boolean(live?.inWb);
       ensureAutoCombatEnabled();
 
+      // Ưu tiên cao nhất khi đang trong đấu trường Boss Hoàng Kim Thế Giới
+      if (document.querySelector('.world-boss-native-hud')) {
+        resetAntiLagTracker();
+        setAction('Đang săn Boss Hoàng Kim Thế Giới');
+        return;
+      }
+
       // Ưu tiên cao nhất khi đang trong trận Boss tuần (75s): giữ Auto đánh liên tục, không chạy thao tác khác làm gián đoạn
       if (live?.inWb) {
         resetAntiLagTracker();
@@ -1482,9 +1579,16 @@
       }
 
       if (live && (live.rewardBusy || live.pendingTx || live.storageFrozen)) {
-        setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        if (!state.txFrozenSince) state.txFrozenSince = now;
+        const eqVisible = Boolean(document.getElementById('equipmentRecoveryNotice') && isVisible(document.getElementById('equipmentRecoveryNotice')));
+        const sqlEl = document.getElementById('sqliteStatus');
+        const sqlErr = Boolean(sqlEl && !sqlEl.hidden && isVisible(sqlEl) && (sqlEl.textContent || '').trim());
+        if (eqVisible || sqlErr || now - state.txFrozenSince >= 15000) {
+          setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
+        }
         return;
       }
+      state.txFrozenSince = 0;
 
       // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7)
       const wbBridge = window.__VLM_WORLD_BOSS__;
@@ -1521,6 +1625,11 @@
       }
 
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món (chỉ ngoài bãi/thành thị, tránh xung đột khi trong Tháp/PB/Sát thủ)
+      if (confirmSellAskBoxIfVisible()) {
+        state.lastSellAt = Date.now();
+        setAction('Xác nhận bán đồ thừa');
+        return;
+      }
       if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
@@ -1529,7 +1638,9 @@
             safeClick(sellBtn);
             state.lastSellAt = Date.now();
             setAction('Bán đồ không khớp lọc');
-            await sleep(450);
+            await sleep(350);
+            confirmSellAskBoxIfVisible();
+            await sleep(150);
           });
         }
       }
@@ -1573,7 +1684,7 @@
           state.lastLdtAt = now;
           const ldtRes = await runWithTxLock(async () => {
             if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
-                (live?.ldtUsed | 0) < (live?.ldtCap | 5) && (live?.ldtMua | 0) < (live?.ldtMax | 5) &&
+                (live?.ldtUsed | 0) < (live?.ldtCap || 5) && (live?.ldtMua | 0) < (live?.ldtMax || 100) &&
                 typeof actions.buyKtcItem === 'function') {
               await actions.buyKtcItem('ldt', 1).catch(() => null);
               await waitTxIdle(4000);
@@ -1794,6 +1905,7 @@
 
   // ==================== TỰ DÙNG & TỰ MUA KTC TIÊN THẢO LỘ / ĐẶC BIỆT / QUẾ HOA TỬU ====================
   async function checkAutoUseBuffs() {
+    if (isManualPaused()) return;
     const ap = state.config.autopilot;
     const anyActive = ap.autoUseTtsp || ap.autoUseTt || ap.autoUseQht || ap.autoBuyTtsp || ap.autoBuyTt || ap.autoBuyQht;
     if (!anyActive || state.buffBusy) return;
@@ -1906,6 +2018,7 @@
   }
 
   async function checkChristmasEvent() {
+    if (isManualPaused()) return;
     const ap = state.config.autopilot;
     if (!(ap.evChristmasCheckIn || ap.evChristmasEscort || ap.evChristmasBoss || ap.evChristmasTree)) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
@@ -1959,7 +2072,7 @@
 
       // 1. Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)
       if (ap.evChristmasCheckIn) {
-        if (enabled && !s.daily.checked_in && s.wallet.attendance < 14) {
+        if (enabled && !s.daily.checked_in && s.wallet.attendance < 11) {
           const act = await bridge.runAction({ action: 'check-in' }, s.seasonId, false);
           if (act && act.ok) {
             setAction('EV Noel: Điểm danh +10 Chuông');
@@ -2003,7 +2116,7 @@
             return;
           }
         }
-        if (!s.run && enabled && s.daily.runs < 3 && s.wallet.runs_started < 42) {
+        if (!s.run && enabled && s.daily.runs < 3 && s.wallet.runs_started < 33) {
           const act = await bridge.runAction({ action: 'start' }, s.seasonId, false);
           if (act && act.ok) {
             setAction(`EV Noel: Bắt đầu Hộ tống (${s.daily.runs + 1}/3)`);
@@ -2057,6 +2170,7 @@
 
   // ==================== TỰ MỞ HỒNG BAO / ĐẠI HỒNG BAO & NHẬN THÀNH TỰU (API PHẦN THƯỞNG) ====================
   async function checkRewardsAuto() {
+    if (isManualPaused()) return;
     const ap = state.config.autopilot;
     if (!ap.autoRewards || state.rewardsBusy || state.exitingGame || !isInGame()) return;
     if (state.inWeeklyBoss || readLiveGameState(null)?.inWb) return;
@@ -2141,15 +2255,24 @@
         return;
       }
 
-      // Vào game ổn định liên tục >= 2 phút -> reset bộ đếm chống lặp khóa giao dịch
+      // Vào game ổn định liên tục >= 60s -> reset bộ đếm khôi phục trang bị; >= 2 phút -> reset bộ đếm khóa giao dịch
       if (isInGame()) {
         if (!state.inGameCleanSince) state.inGameCleanSince = Date.now();
-        else if (Date.now() - state.inGameCleanSince >= 120000) {
-          try {
-            if (sessionStorage.getItem('__vlm_rw_reload_cnt') !== '0') {
-              sessionStorage.setItem('__vlm_rw_reload_cnt', '0');
-            }
-          } catch (_) {}
+        else {
+          const cleanElapsed = Date.now() - state.inGameCleanSince;
+          if (cleanElapsed >= 60000) {
+            try {
+              sessionStorage.removeItem('__vlm_equip_recover_cnt');
+              sessionStorage.removeItem('__vlm_equip_recover_win_start');
+            } catch (_) {}
+          }
+          if (cleanElapsed >= 120000) {
+            try {
+              if (sessionStorage.getItem('__vlm_rw_reload_cnt') !== '0') {
+                sessionStorage.setItem('__vlm_rw_reload_cnt', '0');
+              }
+            } catch (_) {}
+          }
         }
       } else {
         state.inGameCleanSince = 0;
@@ -2228,8 +2351,21 @@
     gracefulExitGame() {
       return gracefulExitGame();
     },
+    setManualPause(seconds) {
+      const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+      state.manualPauseUntil = sec > 0 ? Date.now() + sec * 1000 : 0;
+      const remSec = Math.max(0, Math.ceil((state.manualPauseUntil - Date.now()) / 1000));
+      if (remSec > 0) setAction(`Tạm dừng thủ công (${formatPauseRemaining(remSec * 1000)})`);
+      else setAction('Đã hủy tạm dừng thủ công');
+      return { paused: remSec > 0, remSec };
+    },
     triggerQuickAction(actionName) {
-      if (actionName === 'sell') safeClick(document.getElementById('bSellTown'));
+      if (actionName === 'sell') {
+        if (!confirmSellAskBoxIfVisible()) {
+          safeClick(document.getElementById('bSellTown'));
+          setTimeout(() => confirmSellAskBoxIfVisible(), 350);
+        }
+      }
       else if (actionName === 'back') safeClick(document.getElementById('bBack'));
       else if (actionName === 'ride') safeClick(document.getElementById('rideBtn'));
       else if (actionName === 'ctrl') safeClick(document.getElementById('ctrlBtn'));

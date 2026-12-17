@@ -280,6 +280,7 @@
             <button class="btn-mini btn-tab-power off ${powered ? '' : 'active'}" id="powerOffBtn_${index}" title="Tắt &amp; giải phóng Tab ${index + 1}">Tắt Tab</button>
           </div>
           <button class="btn-mini ${tab.autopilot.enabled ? 'on' : ''}" id="autoBtn_${index}" title="Bật/Tắt Tự động hoá tab này">Tự động</button>
+          <button class="btn-mini" id="pauseBtn_${index}" title="Tạm nhường Auto 2 phút để thao tác tay (bấm lại để hủy)">✋ 2p</button>
           <button class="btn-mini ${tab.ultraLight ? 'ultra-on' : ''}" id="ultraBtn_${index}" title="Bật/Tắt chế độ Siêu nhẹ cho tab này">Siêu nhẹ</button>
           <button class="btn-mini" id="sellBtn_${index}" title="Bán đồ không khớp lọc">Bán</button>
           <button class="btn-mini ${tab.muted ? 'on' : ''}" id="muteBtn_${index}" title="Bật/Tắt âm thanh tab này">${tab.muted ? '🔇' : '🔊'}</button>
@@ -378,6 +379,20 @@
       refreshTabHeaderStatic(index);
       renderUltraOverlay(index, telemetryMap.get(index));
       await persistAndPushAll();
+    });
+
+    card.querySelector(`#pauseBtn_${index}`).addEventListener('click', async () => {
+      if (!isTabPowered(index)) return;
+      const curRem = Number(telemetryMap.get(index)?.manualPauseRemSec || 0);
+      const nextSec = curRem > 0 ? 0 : 120;
+      try {
+        const res = await wv.executeJavaScript(`window.__VLM_PC_BRIDGE__?.setManualPause(${nextSec})`);
+        const pauseBtn = document.getElementById(`pauseBtn_${index}`);
+        if (pauseBtn && res) {
+          pauseBtn.classList.toggle('pause-on', Boolean(res.paused));
+          pauseBtn.textContent = res.paused ? `✋ ${formatBuffShort(res.remSec)}` : '✋ 2p';
+        }
+      } catch (_) {}
     });
 
     card.querySelector(`#ultraBtn_${index}`).addEventListener('click', () => {
@@ -553,11 +568,17 @@
     wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.gracefulExitGame()')
       .then((res) => {
         if (!res || !res.triggered) {
-          finalizeStopTab(index, 'Đã tắt');
+          Promise.race([
+            wv.executeJavaScript('window.localGameStorage && typeof window.localGameStorage.flush === "function" ? window.localGameStorage.flush() : null').catch(() => null),
+            new Promise((r) => setTimeout(r, 1200))
+          ]).finally(() => finalizeStopTab(index, 'Đã tắt'));
         }
       })
       .catch(() => {
-        finalizeStopTab(index, 'Đã tắt');
+        Promise.race([
+          wv.executeJavaScript('window.localGameStorage && typeof window.localGameStorage.flush === "function" ? window.localGameStorage.flush() : null').catch(() => null),
+          new Promise((r) => setTimeout(r, 1200))
+        ]).finally(() => finalizeStopTab(index, 'Đã tắt'));
       });
   }
 
@@ -762,8 +783,64 @@
     } catch (_) {}
   }
 
-  // ==================== TELEMETRY LOOP ====================
+  // ==================== EVENT SUMMARY & TELEMETRY LOOP ====================
+  function computeNextSlotCountdown(slots, nowMs) {
+    const vnNow = new Date(nowMs + 7 * 3600000);
+    const curMin = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+    const curSec = vnNow.getUTCSeconds();
+    let bestWaitSec = Infinity;
+    let liveNow = false;
+    for (const [hh, mm, durMin] of slots) {
+      const startMin = hh * 60 + mm;
+      const endMin = startMin + durMin;
+      if (curMin >= startMin && curMin < endMin) {
+        liveNow = true;
+        bestWaitSec = 0;
+        break;
+      }
+      let diffMin = startMin - curMin;
+      if (diffMin <= 0) diffMin += 24 * 60;
+      const waitSec = diffMin * 60 - curSec;
+      if (waitSec < bestWaitSec) bestWaitSec = waitSec;
+    }
+    return { liveNow, waitSec: Number.isFinite(bestWaitSec) ? bestWaitSec : 0 };
+  }
+
+  function renderEventSummaryBar() {
+    const bar = document.getElementById('eventSummaryBar');
+    if (!bar) return;
+    const now = Date.now();
+    const wbTg = computeNextSlotCountdown([[12, 0, 35], [20, 0, 35]], now);
+    const bossHk = computeNextSlotCountdown([[12, 0, 20], [15, 30, 20], [19, 30, 20], [22, 0, 20]], now);
+
+    let onlineCnt = 0;
+    let dtRemCnt = 0;
+    let dgRemCnt = 0;
+    let recTotal = 0;
+    for (let i = 0; i < config.tabCount; i++) {
+      if (!isTabPowered(i)) continue;
+      const tel = telemetryMap.get(i);
+      if (tel?.inGame) {
+        onlineCnt++;
+        const dtLim = Number(tel.dtLimit) || 140;
+        if (tel.dtToday !== null && Number(tel.dtToday) < dtLim) dtRemCnt++;
+        if (tel.dgAvailable) dgRemCnt++;
+      }
+      if (tel?.recoveryCount > 0) recTotal += Number(tel.recoveryCount) || 0;
+    }
+
+    const tgHtml = wbTg.liveNow
+      ? '<span class="ev-pill ev-live">🔥 Boss TG: ĐANG MỞ</span>'
+      : `<span class="ev-pill">🐉 Boss TG: <span class="ev-gold">${formatBuffShort(wbTg.waitSec)}</span></span>`;
+    const hkHtml = bossHk.liveNow
+      ? '<span class="ev-pill ev-live">⚔ Boss HK: ĐANG MỞ</span>'
+      : `<span class="ev-pill">👹 Boss HK: <span class="ev-gold">${formatBuffShort(bossHk.waitSec)}</span></span>`;
+    const summaryRight = `Online: <span class="ev-gold">${onlineCnt}/${config.tabCount}</span> • Còn DT: <span class="ev-gold">${dtRemCnt}</span> • Còn PB: <span class="ev-gold">${dgRemCnt}</span>${recTotal > 0 ? ` • Phục hồi: <span class="ev-gold">↻${recTotal}</span>` : ''}`;
+    bar.innerHTML = `<div class="ev-left">${tgHtml}${hkHtml}</div><div class="ev-right">${summaryRight}</div>`;
+  }
+
   function startTelemetryLoop() {
+    renderEventSummaryBar();
     setInterval(async () => {
       for (let i = 0; i < config.tabCount; i++) {
         if (!isTabPowered(i)) continue;
@@ -777,6 +854,7 @@
           }
         } catch (_) {}
       }
+      renderEventSummaryBar();
       if (config.layout === 'single') renderSingleTabBar();
     }, 2500);
   }
@@ -815,6 +893,13 @@
     if (tel.loginBlockedReason) dot.classList.add('error');
     else if (tel.inGame) dot.classList.add('online');
 
+    const pauseBtn = document.getElementById(`pauseBtn_${index}`);
+    if (pauseBtn) {
+      const remPause = Number(tel?.manualPauseRemSec || 0);
+      pauseBtn.classList.toggle('pause-on', remPause > 0);
+      pauseBtn.textContent = remPause > 0 ? `✋ ${formatBuffShort(remPause)}` : '✋ 2p';
+    }
+
     const tabLabel = config.tabs[index].label || `Tab ${index + 1}`;
     let nextTitle;
     let nextStats;
@@ -824,6 +909,10 @@
       const dtMax = Number(tel.dtLimit) || 140;
       if (Array.isArray(tel.warnings) && tel.warnings.length) parts.push(`⚠ ${tel.warnings.join(', ')}`);
       if (tel.kph > 0) parts.push(`~${tel.kph} quái/h`);
+      if (tel.expPerHourPct > 0) {
+        parts.push(tel.expPerHourPct >= 100 ? `+${(tel.expPerHourPct / 100).toFixed(1)} Lv/h` : `+${tel.expPerHourPct}%/h`);
+      }
+      if (tel.recoveryCount > 0) parts.push(`↻${tel.recoveryCount}`);
       if (tel.dtToday !== null) parts.push(`DT ${tel.dtToday}/${dtMax}`);
       if (tel.knb !== '' && tel.knb !== null && tel.knb !== undefined) parts.push(`KNB ${tel.knb}`);
       if (tel.phucDuyen !== null) parts.push(`PD ${tel.phucDuyen}`);

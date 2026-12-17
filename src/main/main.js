@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, Tray, Menu, nativeImage, webContents } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -334,17 +334,71 @@ function registerIpc() {
     autoUpdater.quitAndInstall();
     return { ok: true };
   });
+
+  const gameJsCache = new Map();
+  const GAME_JS_CACHE_TTL_MS = 30 * 60 * 1000;
+  ipcMain.handle('cache:fetchGameJs', async (_ev, rawUrl) => {
+    try {
+      const urlStr = String(rawUrl || '');
+      if (!/^https:\/\/([a-z0-9-]+\.)?volamidle\.vn\/app\/game\.js(\?|$)/i.test(urlStr)) {
+        return { ok: false, error: 'unsupported_url' };
+      }
+      const now = Date.now();
+      const cached = gameJsCache.get(urlStr);
+      if (cached && now - cached.at < GAME_JS_CACHE_TTL_MS) {
+        return { ok: true, code: cached.code, cached: true };
+      }
+      const res = await fetch(urlStr, { cache: 'no-store' });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const code = await res.text();
+      if (code.length < 10000) return { ok: false, error: 'short_body' };
+      if (gameJsCache.size >= 8) {
+        const oldestKey = gameJsCache.keys().next().value;
+        if (oldestKey) gameJsCache.delete(oldestKey);
+      }
+      gameJsCache.set(urlStr, { code, at: now });
+      return { ok: true, code, cached: false };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
 }
 
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+app.commandLine.appendSwitch('disable-features', 'Translate');
 
-app.on('before-quit', () => {
+let flushOnQuitDone = false;
+app.on('before-quit', (event) => {
   isQuitting = true;
   if (appTray) {
     try { appTray.destroy(); } catch (_) {}
     appTray = null;
   }
+  if (flushOnQuitDone) return;
+  const targets = webContents.getAllWebContents().filter((wc) => {
+    try {
+      return !wc.isDestroyed() && /^https?:\/\/([a-z0-9-]+\.)?volamidle\.vn\//i.test(wc.getURL() || '');
+    } catch (_) {
+      return false;
+    }
+  });
+  if (!targets.length) {
+    flushOnQuitDone = true;
+    return;
+  }
+  event.preventDefault();
+  flushOnQuitDone = true;
+  const flushPromises = targets.map((wc) =>
+    wc.executeJavaScript('window.localGameStorage && typeof window.localGameStorage.flush === "function" ? window.localGameStorage.flush() : null').catch(() => null)
+  );
+  Promise.race([
+    Promise.allSettled(flushPromises),
+    new Promise((resolve) => setTimeout(resolve, 1800))
+  ]).finally(() => {
+    app.quit();
+  });
 });
 
 app.whenReady().then(() => {

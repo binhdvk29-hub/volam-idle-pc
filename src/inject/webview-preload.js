@@ -536,6 +536,14 @@ window.__VLM_GAME_BUFFS__ = {
 window.__VLM_GAME_STATE__ = {
   getLive: function () {
     if (typeof o === "undefined" || !o || !o.fac) return null;
+    const safe = function (fn, fallback) {
+      try {
+        const v = fn();
+        return v === undefined ? fallback : v;
+      } catch (_) {
+        return fallback;
+      }
+    };
     const curZone = typeof DA === "function" && typeof d0 !== "undefined"
       ? DA(Math.min(o.stage || 1, d0))
       : null;
@@ -556,14 +564,6 @@ window.__VLM_GAME_STATE__ = {
     const minDtLv = typeof kA === "number" ? kA : 20;
     const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
     const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
-    const safe = function (fn, fallback) {
-      try {
-        const v = fn();
-        return v === undefined ? fallback : v;
-      } catch (_) {
-        return fallback;
-      }
-    };
     const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
     const lbOk = safe(function () {
       if (o.lvl < 20) return false;
@@ -593,7 +593,7 @@ window.__VLM_GAME_STATE__ = {
     const storageFrozen = safe(function () { return !!(window.localGameStorage && window.localGameStorage.frozen); }, false);
     const aroundActive = safe(function () { return typeof localAroundEnabled === "function" && !!localAroundEnabled(); }, false);
     const ldtMua = safe(function () { return typeof C4 === "function" ? (C4().n | 0) : 0; }, 0);
-    const ldtMax = safe(function () { return typeof S4 === "number" ? (S4 | 0) : 5; }, 5);
+    const ldtMax = safe(function () { return typeof T4 === "number" ? (T4 | 0) : 100; }, 100);
     const knbBoughtToday = safe(function () { return typeof Ji === "function" ? (Ji().n | 0) : 0; }, 0);
     const knbDailyLimit = safe(function () { return typeof q7 === "number" ? (q7 | 0) : 1000; }, 1000);
     const dgRunsLeft = safe(function () {
@@ -743,6 +743,11 @@ window.__VLM_GAME_ACTIONS__ = {
     if (typeof o === "undefined" || !o || !o.fac || typeof On !== "function") {
       return { ok: false, reason: "no_fn" };
     }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "tx_busy" };
+    }
     if (typeof l !== "undefined" && l && (l.dg || l.tower)) {
       return { ok: false, reason: "in_instance" };
     }
@@ -752,6 +757,7 @@ window.__VLM_GAME_ACTIONS__ = {
       const isUnlocked = function (z) {
         return typeof Wo === "function" ? !!Wo(z) : true;
       };
+      const serverAuth = typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive();
       const enterZone = function (z, a, reasonMsg) {
         if (!isUnlocked(z)) return false;
         if (a > 0 && typeof Un !== "undefined" && Un[z] && Un[z][a - 1] &&
@@ -761,10 +767,12 @@ window.__VLM_GAME_ACTIONS__ = {
         }
         if (o.mode === "quest" || o.mode === "dg") o.mode = "farm";
         o.autoMap = false;
-        (o.zalt || (o.zalt = {}))[z] = a;
-        const ok = !!On(z, reasonMsg, false, true);
+        if (!serverAuth) {
+          (o.zalt || (o.zalt = {}))[z] = a;
+        }
+        const ok = !!On(z, reasonMsg, false, true, a);
         if (ok) {
-          if (typeof $ === "function") $();
+          if (!serverAuth && typeof $ === "function") $();
           if (typeof V === "function") V();
         }
         return ok;
@@ -835,8 +843,8 @@ window.__VLM_GAME_ACTIONS__ = {
     let maxCan = want;
     if (entry.knb > 0) maxCan = Math.min(maxCan, Math.floor((Number(o.knb) || 0) / entry.knb));
     else if (entry.gold > 0) maxCan = Math.min(maxCan, Math.floor((Number(o.gold) || 0) / entry.gold));
-    if (key === "ldt" && typeof S4 === "number" && typeof C4 === "function") {
-      maxCan = Math.min(maxCan, Math.max(0, (S4 | 0) - (C4().n | 0)));
+    if (key === "ldt" && typeof T4 === "number" && typeof C4 === "function") {
+      maxCan = Math.min(maxCan, Math.max(0, (T4 | 0) - (C4().n | 0)));
     }
     if (maxCan <= 0) return { ok: false, reason: "limit_or_currency", n: 0 };
     window.__vlmKtcBuyBusy = true;
@@ -896,7 +904,13 @@ window.__VLM_GAME_ACTIONS__ = {
   },
   flushSaveQuick: function () {
     try {
-      if (typeof $ === "function" && (!window.localGameStorage || !window.localGameStorage.frozen)) $();
+      if ((typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive()) ||
+          (typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return;
+      }
+      if (typeof $ === "function") $();
     } catch (_) {}
   }
 };
@@ -1383,6 +1397,34 @@ var __vlmRestoreScrolls = function (saved) {
     patched = patched.replace(flushAnchor, () => flushRepl);
   }
 
+  const preloadPrepareAnchor =
+    '  prepare: async function () {\n' +
+    '    if (!window.localGameLoading) return;\n' +
+    '    await window.localGameLoading.preload(this);\n' +
+    '    window.localGameLoading.finish();\n' +
+    '  },';
+  const preloadPrepareRepl =
+    '  prepare: async function () {\n' +
+    '    if (!window.localGameLoading) return;\n' +
+    '    if (window.__VLM_SKIP_DRAW__) { window.localGameLoading.finish(); return; }\n' +
+    '    await window.localGameLoading.preload(this);\n' +
+    '    window.localGameLoading.finish();\n' +
+    '  },';
+  if (patched.includes(preloadPrepareAnchor)) {
+    patched = patched.replace(preloadPrepareAnchor, () => preloadPrepareRepl);
+  }
+
+  const preloadCollectAnchor =
+    '  collect: function () {\n' +
+    '    const urls = new Set(Object.keys(of));';
+  const preloadCollectRepl =
+    '  collect: function () {\n' +
+    '    if (window.__VLM_SKIP_DRAW__) return [];\n' +
+    '    const urls = new Set(Object.keys(of));';
+  if (patched.includes(preloadCollectAnchor)) {
+    patched = patched.replace(preloadCollectAnchor, () => preloadCollectRepl);
+  }
+
   return patched;
 }
 
@@ -1391,6 +1433,77 @@ const mainWorldBootstrap = `
   if (window.__VLM_GAME_PATCHER__) return;
   window.__VLM_GAME_PATCHER__ = true;
   window.__VLM_TARGET_PRIO__ = window.__VLM_TARGET_PRIO__ || 'near';
+
+  // Mask Function.prototype.toString for wrapped native APIs
+  try {
+    const nativeToStringMap = new WeakMap();
+    const origFnToString = Function.prototype.toString;
+    const maskedFnToString = function () {
+      if (nativeToStringMap.has(this)) return nativeToStringMap.get(this);
+      return origFnToString.apply(this, arguments);
+    };
+    nativeToStringMap.set(maskedFnToString, 'function toString() { [native code] }');
+    Function.prototype.toString = maskedFnToString;
+    window.__VLM_MASK_NATIVE__ = function (fn, name) {
+      if (typeof fn !== 'function') return fn;
+      const sig = 'function ' + (name || fn.name || '') + '() { [native code] }';
+      nativeToStringMap.set(fn, sig);
+      try {
+        Object.defineProperty(fn, 'toString', {
+          value: function () { return sig; },
+          configurable: true,
+          writable: true
+        });
+      } catch (_) {}
+      return fn;
+    };
+  } catch (_) {}
+
+  // Guard WebRTC STUN/host IP leak
+  try {
+    ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (rtcName) {
+      const OrigRtc = window[rtcName];
+      if (typeof OrigRtc !== 'function') return;
+      const WrappedRtc = function (cfg, mediaConstraints) {
+        const safeCfg = (cfg && typeof cfg === 'object') ? Object.assign({}, cfg) : {};
+        safeCfg.iceServers = [];
+        safeCfg.iceTransportPolicy = 'relay';
+        return new OrigRtc(safeCfg, mediaConstraints);
+      };
+      WrappedRtc.prototype = OrigRtc.prototype;
+      try { Object.setPrototypeOf(WrappedRtc, OrigRtc); } catch (_) {}
+      if (typeof window.__VLM_MASK_NATIVE__ === 'function') {
+        window.__VLM_MASK_NATIVE__(WrappedRtc, rtcName);
+      }
+      window[rtcName] = WrappedRtc;
+    });
+  } catch (_) {}
+
+  const fetchSharedGameJs = (srcUrl) => new Promise((resolve, reject) => {
+    const reqId = 'gjs_' + Math.random().toString(36).slice(2);
+    let done = false;
+    const onResp = (ev) => {
+      const d = ev && ev.detail;
+      if (!d || d.reqId !== reqId) return;
+      done = true;
+      window.removeEventListener('__vlm_game_js_res__', onResp);
+      if (d.ok && typeof d.code === 'string' && d.code.length > 10000) resolve(d.code);
+      else reject(new Error(d && d.error ? d.error : 'cache_miss'));
+    };
+    window.addEventListener('__vlm_game_js_res__', onResp);
+    try {
+      window.dispatchEvent(new CustomEvent('__vlm_game_js_req__', { detail: { reqId, url: srcUrl } }));
+    } catch (e) {
+      window.removeEventListener('__vlm_game_js_res__', onResp);
+      reject(e);
+      return;
+    }
+    setTimeout(() => {
+      if (done) return;
+      window.removeEventListener('__vlm_game_js_res__', onResp);
+      reject(new Error('cache_timeout'));
+    }, 8000);
+  });
 
   const patchGameCode = ${patchGameScriptSource.toString()};
   const origAppendChild = Node.prototype.appendChild;
@@ -1404,11 +1517,13 @@ const mainWorldBootstrap = `
       !node.__vlmPatched
     ) {
       const srcUrl = node.src;
-      fetch(srcUrl, { credentials: 'same-origin' })
-        .then((res) => {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return res.text();
-        })
+      fetchSharedGameJs(srcUrl)
+        .catch(() =>
+          fetch(srcUrl, { credentials: 'same-origin' }).then((res) => {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.text();
+          })
+        )
         .then((code) => {
           const patched = patchGameCode(code);
           const blobUrl = URL.createObjectURL(new Blob([patched], { type: 'application/javascript' }));
@@ -1435,6 +1550,23 @@ const mainWorldBootstrap = `
   };
 })();
 `;
+
+try {
+  window.addEventListener('__vlm_game_js_req__', async (ev) => {
+    const d = ev && ev.detail;
+    if (!d || !d.reqId || !d.url) return;
+    try {
+      const res = await ipcRenderer.invoke('cache:fetchGameJs', d.url);
+      window.dispatchEvent(new CustomEvent('__vlm_game_js_res__', {
+        detail: { reqId: d.reqId, ok: Boolean(res && res.ok), code: res && res.code, error: res && res.error }
+      }));
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent('__vlm_game_js_res__', {
+        detail: { reqId: d.reqId, ok: false, error: String(err) }
+      }));
+    }
+  });
+} catch (_) {}
 
 try {
   webFrame.executeJavaScript(mainWorldBootstrap);

@@ -1208,3 +1208,45 @@ button {
   color: var(--gold-bright);
   line-height: 1.5;
 }
+
+/* ==================== EVENT SUMMARY BAR & PAUSE BUTTON ==================== */
+.event-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 14px;
+  min-height: 24px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: rgba(14, 20, 18, 0.92);
+  border-bottom: 1px solid rgba(212, 175, 94, 0.22);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.event-summary-bar .ev-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 10px;
+}
+
+.event-summary-bar .ev-live {
+  color: #34d399;
+  font-weight: 700;
+}
+
+.event-summary-bar .ev-gold {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.btn-mini.pause-on {
+  background: rgba(180, 83, 9, 0.45);
+  border-color: rgba(245, 158, 11, 0.85);
+  color: #fde68a;
+  font-weight: 700;
+}
