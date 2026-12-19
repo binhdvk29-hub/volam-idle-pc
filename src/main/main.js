@@ -336,7 +336,7 @@ function registerIpc() {
   });
 
   const gameJsCache = new Map();
-  const GAME_JS_CACHE_TTL_MS = 30 * 60 * 1000;
+  const GAME_JS_CACHE_TTL_MS = 3 * 60 * 1000;
   ipcMain.handle('cache:fetchGameJs', async (_ev, rawUrl) => {
     try {
       const urlStr = String(rawUrl || '');

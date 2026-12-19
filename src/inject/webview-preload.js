@@ -567,6 +567,15 @@ window.__VLM_GAME_STATE__ = {
       if (!t) return "";
       return [dtProg.today | 0, t.t || "", t.z != null ? t.z : "", t.c || "", t.k || "", t.n || "", t.p || 0].join("|");
     }, "");
+    const dtTaskType = safe(function () {
+      return dtProg && dtProg.cur ? String(dtProg.cur.t || "") : "";
+    }, "");
+    const dtGoldCost = safe(function () {
+      return dtProg && dtProg.cur && dtProg.cur.t === "gold" ? (Number(dtProg.cur.cost) || 0) : 0;
+    }, 0);
+    const dtGoldReady = safe(function () {
+      return Boolean(dtTaskType === "gold" && dtGoldCost > 0 && (Number(o.gold) || 0) >= dtGoldCost);
+    }, false);
     const autoLdt = o.autoLdt !== false;
     const minDtLv = typeof kA === "number" ? kA : 20;
     const dtCanUseLdt = (o.lvl >= minDtLv) && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
@@ -665,10 +674,12 @@ window.__VLM_GAME_STATE__ = {
       dtRemaining: dtRemaining,
       ldtMua: ldtMua,
       ldtMax: ldtMax,
-      ldtCap: ldtCap,
       dthtCount: dthtCount,
       dtFinishUsed: dtFinishUsed,
       dtTaskSig: dtTaskSig,
+      dtTaskType: dtTaskType,
+      dtGoldCost: dtGoldCost,
+      dtGoldReady: dtGoldReady,
       knbBoughtToday: knbBoughtToday,
       knbDailyLimit: knbDailyLimit,
       gold: Number(o.gold) || 0,
@@ -849,6 +860,33 @@ window.__VLM_GAME_ACTIONS__ = {
       }
       const res = await Promise.resolve(useDaTauCompletionToken());
       return { ok: res !== false, res: res };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  submitDaTauGoldIfReady: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Gs !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    if (o.mode !== "quest") return { ok: false, reason: "not_quest_mode" };
+    try {
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return { ok: false, reason: "busy" };
+      }
+      const dt = nA();
+      const cur = dt && dt.cur;
+      if (!cur || cur.t !== "gold") return { ok: true, submitted: false, reason: "not_gold_task" };
+      const cost = Number(cur.cost) || 0;
+      if (cost <= 0 || (Number(o.gold) || 0) < cost) {
+        return { ok: true, submitted: false, reason: "not_enough_gold", cost: cost, gold: Number(o.gold) || 0 };
+      }
+      const serverAuth = typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive();
+      const res = await Promise.resolve(Gs(false));
+      if (!serverAuth && typeof $ === "function") $();
+      if (typeof V === "function") V();
+      return { ok: res !== false, submitted: res !== false, cost: cost };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
@@ -1433,34 +1471,6 @@ var __vlmRestoreScrolls = function (saved) {
     '    if (!retry && !sourceBatchId) await storage.flush();';
   if (patched.includes(flushAnchor)) {
     patched = patched.replace(flushAnchor, () => flushRepl);
-  }
-
-  const preloadPrepareAnchor =
-    '  prepare: async function () {\n' +
-    '    if (!window.localGameLoading) return;\n' +
-    '    await window.localGameLoading.preload(this);\n' +
-    '    window.localGameLoading.finish();\n' +
-    '  },';
-  const preloadPrepareRepl =
-    '  prepare: async function () {\n' +
-    '    if (!window.localGameLoading) return;\n' +
-    '    if (window.__VLM_SKIP_DRAW__) { window.localGameLoading.finish(); return; }\n' +
-    '    await window.localGameLoading.preload(this);\n' +
-    '    window.localGameLoading.finish();\n' +
-    '  },';
-  if (patched.includes(preloadPrepareAnchor)) {
-    patched = patched.replace(preloadPrepareAnchor, () => preloadPrepareRepl);
-  }
-
-  const preloadCollectAnchor =
-    '  collect: function () {\n' +
-    '    const urls = new Set(Object.keys(of));';
-  const preloadCollectRepl =
-    '  collect: function () {\n' +
-    '    if (window.__VLM_SKIP_DRAW__) return [];\n' +
-    '    const urls = new Set(Object.keys(of));';
-  if (patched.includes(preloadCollectAnchor)) {
-    patched = patched.replace(preloadCollectAnchor, () => preloadCollectRepl);
   }
 
   return patched;

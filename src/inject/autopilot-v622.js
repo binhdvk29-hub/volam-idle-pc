@@ -93,6 +93,7 @@
     dtTaskSig: '',
     dtTaskSince: 0,
     lastDtFinishAt: 0,
+    lastDtGoldSubmitAt: 0,
     adHocWorldBoss: null,
     lastHumanAt: Date.now(),
     loadingLastCount: '',
@@ -960,7 +961,7 @@
     }
 
     const stuckMs = state.loadingStuckSince ? now - state.loadingStuckSince : 0;
-    if (retryBtn && stuckMs >= 10000 && state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 8000) {
+    if (retryBtn && stuckMs >= 8000 && state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 5000) {
       safeClick(retryBtn);
       state.loadingRetryCount += 1;
       state.loadingLastRetryAt = now;
@@ -968,24 +969,24 @@
       return true;
     }
 
-    // Bypass hoặc reload nếu đứng yên hoàn toàn >= 75s (kể cả khi không có nút Retry) hoặc đã thử lại >= 2 lần
-    if (stuckMs >= 75000 || (state.loadingRetryCount >= 2 && stuckMs >= 20000 && now - state.loadingLastRetryAt >= 10000)) {
-      const m = countText.match(/(\d+)\s*\/\s*(\d+)/);
-      const loadedNum = m ? Number(m[1]) : 0;
-      if (loadedNum > 0) {
-        try { window.localGameLoading?.finish?.(); } catch (_) {}
-        loading.hidden = true;
-        loading.style.display = 'none';
-        setAction('Bỏ qua file kẹt, vào thẳng game');
-      } else {
-        let lastLoadRel = 0;
-        try { lastLoadRel = parseInt(sessionStorage.getItem('__vlm_loading_reload_at') || '0', 10) || 0; } catch (_) {}
-        if (!lastLoadRel || now - lastLoadRel >= 60000) {
-          try { sessionStorage.setItem('__vlm_loading_reload_at', String(now)); } catch (_) {}
-          bumpRecoveryCount();
-          setAction('Tải tài nguyên kẹt 75s — tự tải lại...');
-          try { location.reload(); } catch (_) {}
-        }
+    // Bypass sớm nếu đã tải được > 0 tài nguyên mà đứng yên >= 18s (hoặc sau 2 lần retry >= 8s); reload nếu kẹt 0% >= 30s
+    const mCnt = countText.match(/(\d+)\s*\/\s*(\d+)/);
+    const loadedNum = mCnt ? Number(mCnt[1]) : 0;
+    if (loadedNum > 0 && (stuckMs >= 18000 || (state.loadingRetryCount >= 2 && stuckMs >= 8000))) {
+      try { window.localGameLoading?.finish?.(); } catch (_) {}
+      loading.hidden = true;
+      loading.style.display = 'none';
+      setAction('Bỏ qua file kẹt, vào thẳng game');
+      return true;
+    }
+    if (loadedNum === 0 && stuckMs >= 30000) {
+      let lastLoadRel = 0;
+      try { lastLoadRel = parseInt(sessionStorage.getItem('__vlm_loading_reload_at') || '0', 10) || 0; } catch (_) {}
+      if (!lastLoadRel || now - lastLoadRel >= 45000) {
+        try { sessionStorage.setItem('__vlm_loading_reload_at', String(now)); } catch (_) {}
+        bumpRecoveryCount();
+        setAction('Tải tài nguyên kẹt 0% (30s) — tự tải lại...');
+        try { location.reload(); } catch (_) {}
       }
     }
     return true;
@@ -1773,6 +1774,20 @@
             await withStealth(() => switchMode('quest'));
           }
         } else {
+          // Tự động nộp tiền vạn trả nhiệm vụ Dã Tẩu (auto trong game chỉ trả khi vàng >= 20x phí)
+          if (live?.dtGoldReady && !isInCombatInstance(live) && !isGameTxBusy() && !overlayBusy &&
+              now - (state.lastDtGoldSubmitAt || 0) >= 5000) {
+            const actionsGold = window.__VLM_GAME_ACTIONS__;
+            if (actionsGold && typeof actionsGold.submitDaTauGoldIfReady === 'function') {
+              state.lastDtGoldSubmitAt = now;
+              const gRes = await runWithTxLock(() => actionsGold.submitDaTauGoldIfReady().catch(() => null), 2500);
+              if (gRes && gRes.submitted) {
+                state.dtTaskSince = 0;
+                setAction('Dã Tẩu: tự nộp tiền vạn trả nhiệm vụ');
+                return;
+              }
+            }
+          }
           const sig = String(live?.dtTaskSig || '');
           if (sig && sig === state.dtTaskSig) {
             if (!state.dtTaskSince) state.dtTaskSince = now;
@@ -2435,7 +2450,7 @@
       ensureBaseLayoutFix();
       applyViewMode(effectiveMode);
       syncFullscreenMode(Boolean(state.config.ultraLight), prevUltra);
-      window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight || state.config.isHiddenTab);
+      window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight);
       window.__VLM_DPR_CAP__ = Number(state.config.dprCap) || 1;
       if (prevDprCap !== window.__VLM_DPR_CAP__) {
         try { window.dispatchEvent(new Event('resize')); } catch (_) {}
