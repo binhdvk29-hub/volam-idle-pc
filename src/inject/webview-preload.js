@@ -559,10 +559,17 @@ window.__VLM_GAME_STATE__ = {
       return Math.max(byDay, byExtra);
     }, 0);
     const dtHardCap = 140;
-    const ldtCap = 5;
+    const ldtCap = 100;
+    const dthtCount = safe(function () { return typeof N === "function" ? (N("misc", "dtht") | 0) : 0; }, 0);
+    const dtFinishUsed = safe(function () { return dtProg ? (Number(dtProg.finishUsed) || 0) : 0; }, 0);
+    const dtTaskSig = safe(function () {
+      const t = dtProg && dtProg.cur;
+      if (!t) return "";
+      return [dtProg.today | 0, t.t || "", t.z != null ? t.z : "", t.c || "", t.k || "", t.n || "", t.p || 0].join("|");
+    }, "");
     const autoLdt = o.autoLdt !== false;
     const minDtLv = typeof kA === "number" ? kA : 20;
-    const dtCanUseLdt = (o.lvl >= minDtLv) && autoLdt && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
+    const dtCanUseLdt = (o.lvl >= minDtLv) && (ldtCount > 0) && (ldtUsed < ldtCap) && (dtToday < dtHardCap);
     const dtRemaining = (o.lvl >= minDtLv) && ((dtToday < dtLimit) || dtCanUseLdt);
     const lb = safe(function () { return typeof N === "function" ? (Number(N("misc", "lb")) || 0) : 0; }, 0);
     const lbOk = safe(function () {
@@ -658,6 +665,10 @@ window.__VLM_GAME_STATE__ = {
       dtRemaining: dtRemaining,
       ldtMua: ldtMua,
       ldtMax: ldtMax,
+      ldtCap: ldtCap,
+      dthtCount: dthtCount,
+      dtFinishUsed: dtFinishUsed,
+      dtTaskSig: dtTaskSig,
       knbBoughtToday: knbBoughtToday,
       knbDailyLimit: knbDailyLimit,
       gold: Number(o.gold) || 0,
@@ -795,7 +806,7 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
-  useDaTauTicketIfReady: async function () {
+  useDaTauTicketIfReady: async function (maxUses) {
     if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Qe !== "function" || typeof N !== "function" || typeof f2 !== "function") {
       return { ok: false, reason: "no_fn" };
     }
@@ -807,14 +818,14 @@ window.__VLM_GAME_ACTIONS__ = {
       }
       const minLv = typeof kA === "number" ? kA : 20;
       if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
-      if (o.autoLdt === false) return { ok: true, used: false, reason: "auto_ldt_off" };
+      const capUses = maxUses > 0 ? Math.min(100, Math.floor(Number(maxUses) || 100)) : 100;
       const dt = nA();
       const ldtNow = N("misc", "ldt") | 0;
       const beforeLim = Qe();
       const beforeUsed = typeof localDaTauTokenUses === "function"
         ? (Number(localDaTauTokenUses(dt)) || 0)
         : Math.max((dt.ldtDay === dt.day ? (dt.ldtUsed | 0) : 0), Math.ceil((dt.extra || 0) / 20));
-      if (beforeUsed >= 5 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
+      if (beforeUsed >= capUses || beforeUsed >= 100 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
         return { ok: true, used: false, today: dt.today | 0, limit: beforeLim, ldt: ldtNow, ldtUsed: beforeUsed };
       }
       const res = await Promise.resolve(f2(true));
@@ -822,6 +833,22 @@ window.__VLM_GAME_ACTIONS__ = {
       const afterLim = Qe();
       const afterLdt = N("misc", "ldt") | 0;
       return { ok: true, used: Boolean(res !== false && (afterLim > beforeLim || afterLdt < ldtNow)), today: dtAfter.today | 0, limit: afterLim, ldt: afterLdt };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  useDaTauFinishToken: async function () {
+    if (typeof o === "undefined" || !o || !o.fac || typeof useDaTauCompletionToken !== "function") {
+      return { ok: false, reason: "no_fn" };
+    }
+    try {
+      if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+          (typeof localRewardPending === "function" && localRewardPending()) ||
+          (window.localGameStorage && window.localGameStorage.frozen)) {
+        return { ok: false, reason: "busy" };
+      }
+      const res = await Promise.resolve(useDaTauCompletionToken());
+      return { ok: res !== false, res: res };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
@@ -925,9 +952,13 @@ window.__VLM_WORLD_BOSS__ = {
       const data = await localTradeApi((native ? "/api/world-boss/native/status?" : "/api/world-boss/status?") +
         new URLSearchParams({ slot: m0, characterId: o.characterId }));
       const boss = data && data.boss;
-      const live = Boolean(boss && boss.phase === "active" && data.serverNow < boss.endsAt);
+      const sched = data && data.schedule;
+      const serverNow = Number(data && data.serverNow) || Date.now();
+      const live = Boolean(boss && boss.phase === "active" && serverNow < boss.endsAt);
+      const refTimes = live ? boss : (sched || boss || {});
       const inArena = Boolean(
         document.querySelector(".world-boss-native-hud") ||
+        document.getElementById("worldBossArena") ||
         (typeof l !== "undefined" && l && l.worldBoss && l.worldBoss.eventId)
       );
       return {
@@ -935,6 +966,10 @@ window.__VLM_WORLD_BOSS__ = {
         enabled: Boolean(data && data.enabled),
         native: native,
         live: live,
+        continuous: Boolean(boss && boss.continuous),
+        serverNow: serverNow,
+        startsAt: Number(refTimes && refTimes.startsAt) || 0,
+        endsAt: Number(refTimes && refTimes.endsAt) || 0,
         phase: boss ? boss.phase : "none",
         participating: Boolean(data && data.me && data.me.participating),
         inArena: inArena
@@ -1124,12 +1159,14 @@ window.__VLM_CHRISTMAS__ = {
       try {
         operation = JSON.parse(existingRaw);
       } catch (_) {
-        return { ok: false, reason: "pending_corrupt" };
+        try { localStorage.removeItem(key); } catch (__) {}
+        return { ok: false, reason: "pending_corrupt_cleared" };
       }
       if (!operation || operation.url !== "/api/events/christmas/action" || !operation.payload ||
           operation.payload.accountId !== ctx.accountId || operation.payload.generation !== ctx.generation ||
           operation.payload.slot !== ctx.slot || typeof operation.payload.requestId !== "string") {
-        return { ok: false, reason: "pending_mismatch" };
+        try { localStorage.removeItem(key); } catch (__) {}
+        return { ok: false, reason: "pending_mismatch_cleared" };
       }
     } else {
       if (retryPendingOnly) return { ok: false, reason: "no_pending" };
@@ -1166,7 +1203,8 @@ window.__VLM_CHRISTMAS__ = {
       }
       return { ok: true, result: result };
     } catch (err) {
-      if (!err?.uncertain && !acknowledged) {
+      const isClientReject = Boolean(err && typeof err.status === "number" && err.status >= 400 && err.status < 500);
+      if (isClientReject && !acknowledged) {
         try {
           if (localStorage.getItem(key) === JSON.stringify(operation)) {
             localStorage.removeItem(key);
@@ -1175,7 +1213,7 @@ window.__VLM_CHRISTMAS__ = {
       }
       return {
         ok: false,
-        uncertain: Boolean(err?.uncertain || acknowledged),
+        uncertain: Boolean(!isClientReject || err?.uncertain || acknowledged),
         error: String(err && err.message ? err.message : err)
       };
     } finally {

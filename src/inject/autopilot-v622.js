@@ -88,8 +88,15 @@
     antiLagPatternIdx: 0,
     lastBuffUseAt: { ttsp: 0, tt: 0, qht: 0 },
     lastBuffBuyAt: { ttsp: 0, tt: 0, qht: 0 },
+    lastBuffBuyFailAt: { ttsp: 0, tt: 0, qht: 0 },
+    lastLdtBuyFailAt: 0,
+    dtTaskSig: '',
+    dtTaskSince: 0,
+    lastDtFinishAt: 0,
+    adHocWorldBoss: null,
     lastHumanAt: Date.now(),
     loadingLastCount: '',
+    loadingLastProgress: '',
     loadingStuckSince: 0,
     loadingRetryCount: 0,
     loadingLastRetryAt: 0,
@@ -123,6 +130,28 @@
     lastActionText: 'Sẵn sàng',
     lastError: ''
   };
+
+  function getVnDayKey() {
+    const d = new Date(Date.now() + 7 * 3600000);
+    return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+  }
+
+  function getRecoveryCount() {
+    try {
+      return parseInt(sessionStorage.getItem(`__vlm_rec_cnt_${getVnDayKey()}`) || '0', 10) || 0;
+    } catch (_) {
+      return state.recoveryCount || 0;
+    }
+  }
+
+  function bumpRecoveryCount() {
+    const next = getRecoveryCount() + 1;
+    state.recoveryCount = next;
+    try {
+      sessionStorage.setItem(`__vlm_rec_cnt_${getVnDayKey()}`, String(next));
+    } catch (_) {}
+    return next;
+  }
 
   function isManualPaused() {
     return Date.now() < (state.manualPauseUntil || 0);
@@ -568,12 +597,21 @@
   ]);
 
   function findRewardBlocker() {
-    const retryBtn = document.getElementById('localRewardRetry');
+    const retryBtn = document.getElementById('localRewardRetry') ||
+                     document.getElementById('christmasRewardRetry') ||
+                     document.getElementById('christmasRetry');
     if (retryBtn && isVisible(retryBtn)) {
       const ov = retryBtn.parentElement?.parentElement || retryBtn.parentElement || retryBtn;
       const text = ov?.textContent || '';
       const isDeadlock = REWARD_BLOCKER_DEADLOCK_PATTERNS.some((p) => text.includes(p));
       return { overlay: ov, retryBtn, text, isDeadlock };
+    }
+    const xmWarnBtn = Array.from(document.querySelectorAll('.christmas-warning button, #mBody button')).find((b) =>
+      isVisible(b) && /xác nhận giao dịch phần thưởng|thử xác nhận lại/i.test(b.textContent || '')
+    );
+    if (xmWarnBtn) {
+      const ov = xmWarnBtn.closest('.christmas-warning, #mBody, div') || xmWarnBtn.parentElement || xmWarnBtn;
+      return { overlay: ov, retryBtn: xmWarnBtn, text: ov?.textContent || '', isDeadlock: false };
     }
     if (document.body && document.body.children) {
       for (let i = document.body.children.length - 1; i >= 0; i--) {
@@ -721,7 +759,7 @@
     }
 
     let expPerHourPct = 0;
-    const curLvlNum = Number(s?.lvl ?? textOf('lv')) || 0;
+    const curLvlNum = Number(live?.lvl || s?.lvl || textOf('lv')) || 0;
     const curXpPct = parseFloat(textOf('xpTxt')) || 0;
     if (inGame && curLvlNum > 0) {
       const totalLvlPct = curLvlNum * 100 + curXpPct;
@@ -757,7 +795,7 @@
       wbRemaining: live?.wb ? Math.max(0, (live.wbMax || 3) - (live.wb.tries | 0)) : null,
       kph: Math.round((Number(live?.kps) || 0) * 3600),
       expPerHourPct,
-      recoveryCount: state.recoveryCount || 0,
+      recoveryCount: getRecoveryCount(),
       manualPauseRemSec: Math.max(0, Math.ceil(((state.manualPauseUntil || 0) - Date.now()) / 1000)),
       warnings: buildWarnings(live),
       phucDuyen: s?.rw?.fd ?? null,
@@ -882,7 +920,7 @@
           sessionStorage.setItem('__vlm_equip_recover_cnt', String(eqCnt + 1));
           sessionStorage.setItem('__vlm_equip_recover_win_start', String(eqWinStart));
         } catch (_) {}
-        state.recoveryCount++;
+        bumpRecoveryCount();
         setAction('Tự lưu bản gốc và khôi phục trang bị...');
         safeClick(eqBtn);
       }
@@ -921,28 +959,31 @@
       return true;
     }
 
-    // Nếu kẹt quá 6 giây
-    if (state.loadingStuckSince && now - state.loadingStuckSince > 6000) {
-      if (state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 5000) {
-        if (retryBtn) {
-          safeClick(retryBtn);
-          state.loadingRetryCount += 1;
-          state.loadingLastRetryAt = now;
-          setAction(`Thử tải lại tài nguyên (${state.loadingRetryCount}/2)`);
-        }
-      } else if (state.loadingRetryCount >= 2 && now - state.loadingLastRetryAt >= 5000) {
-        const m = countText.match(/(\d+)\s*\/\s*(\d+)/);
-        const loadedNum = m ? Number(m[1]) : 0;
-        if (loadedNum > 0) {
-          try {
-            window.localGameLoading?.finish?.();
-          } catch (_) {}
-          loading.hidden = true;
-          loading.style.display = 'none';
-          setAction('Bỏ qua file kẹt, vào thẳng game');
-        } else if (now - state.loadingLastRetryAt >= 12000) {
-          state.loadingLastRetryAt = now;
-          setAction('Tải tài nguyên kẹt 0% — tự tải lại...');
+    const stuckMs = state.loadingStuckSince ? now - state.loadingStuckSince : 0;
+    if (retryBtn && stuckMs >= 10000 && state.loadingRetryCount < 2 && now - state.loadingLastRetryAt >= 8000) {
+      safeClick(retryBtn);
+      state.loadingRetryCount += 1;
+      state.loadingLastRetryAt = now;
+      setAction(`Thử tải lại tài nguyên (${state.loadingRetryCount}/2)`);
+      return true;
+    }
+
+    // Bypass hoặc reload nếu đứng yên hoàn toàn >= 75s (kể cả khi không có nút Retry) hoặc đã thử lại >= 2 lần
+    if (stuckMs >= 75000 || (state.loadingRetryCount >= 2 && stuckMs >= 20000 && now - state.loadingLastRetryAt >= 10000)) {
+      const m = countText.match(/(\d+)\s*\/\s*(\d+)/);
+      const loadedNum = m ? Number(m[1]) : 0;
+      if (loadedNum > 0) {
+        try { window.localGameLoading?.finish?.(); } catch (_) {}
+        loading.hidden = true;
+        loading.style.display = 'none';
+        setAction('Bỏ qua file kẹt, vào thẳng game');
+      } else {
+        let lastLoadRel = 0;
+        try { lastLoadRel = parseInt(sessionStorage.getItem('__vlm_loading_reload_at') || '0', 10) || 0; } catch (_) {}
+        if (!lastLoadRel || now - lastLoadRel >= 60000) {
+          try { sessionStorage.setItem('__vlm_loading_reload_at', String(now)); } catch (_) {}
+          bumpRecoveryCount();
+          setAction('Tải tài nguyên kẹt 75s — tự tải lại...');
           try { location.reload(); } catch (_) {}
         }
       }
@@ -995,7 +1036,7 @@
     } catch (_) {}
     window.__VLM_GAME_ACTIONS__?.flushSaveQuick?.();
     state.emptyMapSince = 0;
-    state.recoveryCount++;
+    bumpRecoveryCount();
     setAction('Toàn map không có quái (10s) — tự tải lại tab...');
     try { location.reload(); } catch (_) {}
     return true;
@@ -1040,7 +1081,7 @@
     }
 
     const recordReload = () => {
-      state.recoveryCount++;
+      bumpRecoveryCount();
       try {
         sessionStorage.setItem('__vlm_rw_reload_cnt', String(cnt + 1));
         sessionStorage.setItem('__vlm_rw_reload_at', String(now));
@@ -1084,7 +1125,7 @@
       return true;
     }
 
-    if (blocker.retryBtn && isVisible(blocker.retryBtn) && state.rewardRetryClicks < 3 && now - state.rewardRetryClickAt >= 6000) {
+    if (blocker.retryBtn && isVisible(blocker.retryBtn) && !blocker.retryBtn.disabled && state.rewardRetryClicks < 3 && now - state.rewardRetryClickAt >= 6000) {
       if (await checkServerHealthy()) {
         state.rewardRetryClickAt = now;
         state.rewardRetryClicks += 1;
@@ -1590,16 +1631,28 @@
       }
       state.txFrozenSince = 0;
 
-      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 20:00 GMT+7)
+      // 0a. Boss Hoàng Kim Thế Giới (12:00, 20:00 GMT+7 & Boss Admin mở đột xuất)
       const wbBridge = window.__VLM_WORLD_BOSS__;
       const vnNow = new Date(now + 7 * 3600000);
       const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+      const wbNoticeEl = document.getElementById('worldBossNotice');
+      const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && (wbNoticeEl.textContent || '').trim().length > 0);
+      const adHoc = state.adHocWorldBoss;
+      if (adHoc && adHoc.endsAt && now > adHoc.endsAt + 120000) {
+        state.adHocWorldBoss = null;
+      }
+      const inAdHocWin = Boolean(state.adHocWorldBoss && now >= state.adHocWorldBoss.startsAt - 180000 && now <= state.adHocWorldBoss.endsAt + 120000);
       const inWbHkWin = (vnMins >= 11 * 60 + 58 && vnMins <= 12 * 60 + 35) ||
-                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35);
+                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35) ||
+                        inAdHocWin || hasWbNotice;
       if (ap.doWorldBossHk !== false && wbBridge && typeof wbBridge.getStatus === 'function') {
         if (inWbHkWin && now >= state.worldBossNextAt) {
-          state.worldBossNextAt = now + 45000;
+          state.worldBossNextAt = now + (hasWbNotice ? 20000 : 35000);
           const wbSt = await wbBridge.getStatus().catch(() => null);
+          if (wbSt && wbSt.ok && wbSt.startsAt && wbSt.endsAt) {
+            const offset = now - (Number(wbSt.serverNow) || now);
+            state.adHocWorldBoss = { startsAt: wbSt.startsAt + offset, endsAt: wbSt.endsAt + offset };
+          }
           if (wbSt && wbSt.ok && wbSt.enabled && wbSt.live) {
             if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
               state.worldBossPrevMode = currentMode;
@@ -1610,8 +1663,18 @@
             setAction('Đang săn Boss Hoàng Kim Thế Giới');
             return;
           }
-          if (wbSt && wbSt.ok && !wbSt.live && wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
-            wbBridge.closeArenaIfEnded();
+          if (wbSt && wbSt.ok && !wbSt.live) {
+            if (wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
+              wbBridge.closeArenaIfEnded();
+            }
+            if (state.worldBossPrevMode && !live.dead && !overlayBusy) {
+              const prevM = state.worldBossPrevMode;
+              state.worldBossPrevMode = null;
+              if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
+                await withStealth(() => switchMode(prevM));
+                return;
+              }
+            }
           }
         }
         if (!inWbHkWin && state.worldBossPrevMode && !live.dead && !overlayBusy) {
@@ -1625,15 +1688,16 @@
       }
 
       // 0. Tự bán đồ không khớp lọc nếu hành trang >= 45 món (chỉ ngoài bãi/thành thị, tránh xung đột khi trong Tháp/PB/Sát thủ)
-      if (confirmSellAskBoxIfVisible()) {
+      const invCntNow = live?.invCount != null ? live.invCount : (Array.isArray(save.inv) ? save.inv.length : 0);
+      if (ap.autoSellTown && confirmSellAskBoxIfVisible()) {
         state.lastSellAt = Date.now();
         setAction('Xác nhận bán đồ thừa');
         return;
       }
-      if (ap.autoSellTown && Array.isArray(save.inv) && save.inv.length >= 45 &&
+      if (ap.autoSellTown && invCntNow >= 45 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastSellAt > 120000) {
         const sellBtn = document.getElementById('bSellTown');
-        if (sellBtn) {
+        if (sellBtn && isVisible(sellBtn) && !sellBtn.disabled) {
           await runWithTxLock(async () => {
             safeClick(sellBtn);
             state.lastSellAt = Date.now();
@@ -1684,12 +1748,16 @@
           state.lastLdtAt = now;
           const ldtRes = await runWithTxLock(async () => {
             if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
-                (live?.ldtUsed | 0) < (live?.ldtCap || 5) && (live?.ldtMua | 0) < (live?.ldtMax || 100) &&
+                (live?.ldtUsed | 0) < (live?.ldtCap || 100) && (live?.ldtMua | 0) < (live?.ldtMax || 100) &&
+                now - (state.lastLdtBuyFailAt || 0) >= 300000 &&
                 typeof actions.buyKtcItem === 'function') {
-              await actions.buyKtcItem('ldt', 1).catch(() => null);
+              const bRes = await actions.buyKtcItem('ldt', 1).catch(() => null);
+              if (bRes && bRes.reason === 'limit_or_currency') {
+                state.lastLdtBuyFailAt = Date.now();
+              }
               await waitTxIdle(4000);
             }
-            return actions.useDaTauTicketIfReady().catch(() => null);
+            return actions.useDaTauTicketIfReady(100).catch(() => null);
           }, 3000);
           if (ldtRes && ldtRes.used) {
             setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
@@ -1699,11 +1767,40 @@
       }
       if (ap.doQuestHelper && dtToday < dtLimit) {
         if (currentMode !== 'quest') {
+          state.dtTaskSince = 0;
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('quest'));
           }
         } else {
+          const sig = String(live?.dtTaskSig || '');
+          if (sig && sig === state.dtTaskSig) {
+            if (!state.dtTaskSince) state.dtTaskSince = now;
+            if (now - state.dtTaskSince >= 30 * 60 * 1000 &&
+                (live?.dtFinishUsed | 0) < 50 &&
+                !isInCombatInstance(live) && !isGameTxBusy() && !overlayBusy &&
+                now - (state.lastDtFinishAt || 0) >= 30000) {
+              const actionsDt = window.__VLM_GAME_ACTIONS__;
+              if (actionsDt && typeof actionsDt.useDaTauFinishToken === 'function') {
+                state.lastDtFinishAt = now;
+                const finRes = await runWithTxLock(async () => {
+                  if ((live?.dthtCount | 0) < 1 && typeof actionsDt.buyKtcItem === 'function') {
+                    await actionsDt.buyKtcItem('dtht', 1).catch(() => null);
+                    await waitTxIdle(4000);
+                  }
+                  return actionsDt.useDaTauFinishToken().catch(() => null);
+                }, 3000);
+                if (finRes && finRes.ok) {
+                  state.dtTaskSince = 0;
+                  setAction('Dã Tẩu kẹt 30p — tự dùng Lệnh Hoàn Thành');
+                  return;
+                }
+              }
+            }
+          } else {
+            state.dtTaskSig = sig;
+            state.dtTaskSince = sig ? now : 0;
+          }
           setAction(`Đang chạy Dã Tẩu (${dtToday}/${dtLimit})`);
         }
         return;
@@ -1967,12 +2064,17 @@
         // Ưu tiên 2: Hành trang hết (0 bình) -> mới tự mua trong Kỳ Trân Các
         if (s.autoBuy && typeof bridge.buyAndUseFromKtc === 'function') {
           if (isGameTxBusy() || state.txBusy || Date.now() < state.txCooldownUntil) return;
+          if (now - (state.lastBuffBuyFailAt[s.itemKey] || 0) < 300000) continue;
           if (now - (state.lastBuffBuyAt[s.itemKey] || 0) < 15000) continue;
           state.lastBuffBuyAt[s.itemKey] = now;
           const buyRes = await runWithTxLock(() => bridge.buyAndUseFromKtc(s.itemKey, s.buyQty), 3000);
           if (buyRes && buyRes.ok) {
+            state.lastBuffBuyFailAt[s.itemKey] = 0;
             setAction(`KTC: mua & dùng ${buyRes.bought} ${s.label}`);
             return;
+          }
+          if (buyRes && buyRes.reason === 'limit_or_currency') {
+            state.lastBuffBuyFailAt[s.itemKey] = now;
           }
         }
       }
@@ -2072,7 +2174,8 @@
 
       // 1. Điểm danh (+ tự nhận mốc 3 / 5 / 7 ngày)
       if (ap.evChristmasCheckIn) {
-        if (enabled && !s.daily.checked_in && s.wallet.attendance < 11) {
+        const attended = Number(s.wallet?.attendance) || 0;
+        if (enabled && !s.daily?.checked_in && attended < 11) {
           const act = await bridge.runAction({ action: 'check-in' }, s.seasonId, false);
           if (act && act.ok) {
             setAction('EV Noel: Điểm danh +10 Chuông');
@@ -2081,7 +2184,7 @@
           }
         }
         if (canRedeem && Array.isArray(s.milestones)) {
-          const ms = s.milestones.find((e) => e && !e.claimed && s.wallet.attendance >= e.days);
+          const ms = s.milestones.find((e) => e && !e.claimed && attended >= e.days);
           if (ms) {
             const act = await bridge.runAction({ action: 'milestone', days: ms.days }, s.seasonId, false);
             if (act && act.ok) {
@@ -2116,10 +2219,12 @@
             return;
           }
         }
-        if (!s.run && enabled && s.daily.runs < 3 && s.wallet.runs_started < 33) {
+        const dailyRuns = Number(s.daily?.runs) || 0;
+        const totalRuns = Number(s.wallet?.runs_started) || 0;
+        if (!s.run && enabled && dailyRuns < 3 && totalRuns < 33) {
           const act = await bridge.runAction({ action: 'start' }, s.seasonId, false);
           if (act && act.ok) {
-            setAction(`EV Noel: Bắt đầu Hộ tống (${s.daily.runs + 1}/3)`);
+            setAction(`EV Noel: Bắt đầu Hộ tống (${dailyRuns + 1}/3)`);
             state.christmasNextCheckAt = Date.now() + 2500;
             return;
           }
@@ -2161,6 +2266,8 @@
       }
 
       state.christmasNextCheckAt = Date.now() + computeNextChristmasDelayMs(s, ap, slot);
+    } catch (_) {
+      state.christmasNextCheckAt = Date.now() + 60000;
     } finally {
       state.christmasBusy = false;
       state.txBusy = false;
