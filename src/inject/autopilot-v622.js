@@ -2486,9 +2486,7 @@
         try { window.dispatchEvent(new Event('resize')); } catch (_) {}
       }
       window.__VLM_TARGET_PRIO__ = state.config.autopilot.targetPriority || 'near';
-      window.__VLM_TOWER_KITE__ = state.config.autopilot.enabled
-        ? (state.config.autopilot.towerKiteMode || 'auto')
-        : 'off';
+      window.__VLM_TOWER_KITE__ = state.config.autopilot.towerKiteMode || 'auto';
       window.__VLM_COMBAT_RANGE__ = resolveCombatRange();
       if (state.config.autopilot.enabled ||
           prevAp.farmAutoByLevel !== nextAp.farmAutoByLevel ||
