@@ -74,7 +74,10 @@
     lastLdtAt: 0,
     lastKnbAt: 0,
     worldBossNextAt: 0,
+    worldBossSchedNextAt: 0,
     worldBossPrevMode: null,
+    worldBossActiveEventId: '',
+    worldBossDoneEventId: '',
     rewardsBusy: false,
     rewardsNextAt: 0,
     questExtraKey: '',
@@ -1603,13 +1606,6 @@
       state.inWeeklyBoss = Boolean(live?.inWb);
       ensureAutoCombatEnabled();
 
-      // Ưu tiên cao nhất khi đang trong đấu trường Boss Hoàng Kim Thế Giới
-      if (document.querySelector('.world-boss-native-hud')) {
-        resetAntiLagTracker();
-        setAction('Đang săn Boss Hoàng Kim Thế Giới');
-        return;
-      }
-
       // Ưu tiên cao nhất khi đang trong trận Boss tuần (75s): giữ Auto đánh liên tục, không chạy thao tác khác làm gián đoạn
       if (live?.inWb) {
         resetAntiLagTracker();
@@ -1632,59 +1628,104 @@
       }
       state.txFrozenSince = 0;
 
-      // 0a. Boss Hoàng Kim Thế Giới (12:00, 20:00 GMT+7 & Boss Admin mở đột xuất)
+      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 22:00 GMT+7 + lịch động máy chủ)
       const wbBridge = window.__VLM_WORLD_BOSS__;
-      const vnNow = new Date(now + 7 * 3600000);
-      const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
-      const wbNoticeEl = document.getElementById('worldBossNotice');
-      const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && (wbNoticeEl.textContent || '').trim().length > 0);
-      const adHoc = state.adHocWorldBoss;
-      if (adHoc && adHoc.endsAt && now > adHoc.endsAt + 120000) {
-        state.adHocWorldBoss = null;
-      }
-      const inAdHocWin = Boolean(state.adHocWorldBoss && now >= state.adHocWorldBoss.startsAt - 180000 && now <= state.adHocWorldBoss.endsAt + 120000);
-      const inWbHkWin = (vnMins >= 11 * 60 + 58 && vnMins <= 12 * 60 + 35) ||
-                        (vnMins >= 19 * 60 + 58 && vnMins <= 20 * 60 + 35) ||
-                        inAdHocWin || hasWbNotice;
-      if (ap.doWorldBossHk !== false && wbBridge && typeof wbBridge.getStatus === 'function') {
-        if (inWbHkWin && now >= state.worldBossNextAt) {
-          state.worldBossNextAt = now + (hasWbNotice ? 20000 : 35000);
+      const wbLoc = wbBridge && typeof wbBridge.getLocalState === 'function'
+        ? wbBridge.getLocalState()
+        : { inArena: Boolean(document.querySelector('.world-boss-native-hud')), hudEnded: false, inTown: Boolean(live?.town) };
+      if (ap.doWorldBossHk === false) {
+        if (wbLoc.inArena) {
+          resetAntiLagTracker();
+          setAction('Đang săn Boss Hoàng Kim Thế Giới');
+          return;
+        }
+      } else if (wbBridge && typeof wbBridge.getStatus === 'function') {
+        const vnNow = new Date(now + 7 * 3600000);
+        const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+        const wbNoticeEl = document.getElementById('worldBossNotice');
+        const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && (wbNoticeEl.textContent || '').trim().length > 0);
+        const adHoc = state.adHocWorldBoss;
+        if (adHoc && adHoc.endsAt && now > adHoc.endsAt + 120000) {
+          state.adHocWorldBoss = null;
+        }
+        const curAdHoc = state.adHocWorldBoss;
+        const inSchedWin = Boolean(curAdHoc && now >= curAdHoc.startsAt - 60000 && now <= curAdHoc.endsAt + 120000);
+        const inWbHkWin = (vnMins >= 11 * 60 + 59 && vnMins <= 12 * 60 + 32) ||
+                          (vnMins >= 21 * 60 + 59 && vnMins <= 22 * 60 + 32);
+        const inActiveBoss = Boolean(wbLoc.inArena || state.worldBossActiveEventId);
+        const nearStart = Boolean(curAdHoc && Math.abs(now - curAdHoc.startsAt) <= 60000);
+
+        let shouldPollWb = false;
+        if (inActiveBoss) {
+          shouldPollWb = wbLoc.hudEnded || now >= state.worldBossNextAt;
+        } else if (inWbHkWin || inSchedWin) {
+          shouldPollWb = now >= state.worldBossNextAt;
+        } else if (hasWbNotice || now >= state.worldBossSchedNextAt) {
+          shouldPollWb = true;
+          state.worldBossSchedNextAt = now + (hasWbNotice ? 60000 : 300000);
+        }
+
+        if (shouldPollWb) {
+          state.worldBossNextAt = now + (inActiveBoss ? 3000 : (nearStart ? 5000 : 15000));
           const wbSt = await wbBridge.getStatus().catch(() => null);
-          if (wbSt && wbSt.ok && wbSt.startsAt && wbSt.endsAt) {
-            const offset = now - (Number(wbSt.serverNow) || now);
-            state.adHocWorldBoss = { startsAt: wbSt.startsAt + offset, endsAt: wbSt.endsAt + offset };
-          }
-          if (wbSt && wbSt.ok && wbSt.enabled && wbSt.live) {
-            if (!state.worldBossPrevMode && currentMode && currentMode !== 'dg') {
-              state.worldBossPrevMode = currentMode;
+          if (wbSt && wbSt.ok) {
+            if (wbSt.startsAt && wbSt.endsAt) {
+              const offset = now - (Number(wbSt.serverNow) || now);
+              state.adHocWorldBoss = { startsAt: wbSt.startsAt + offset, endsAt: wbSt.endsAt + offset };
             }
-            if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
-              await withStealth(() => wbBridge.openAndJoin());
+            const evId = wbSt.eventId || '';
+            const alreadyDone = Boolean(evId && evId === state.worldBossDoneEventId);
+            if (wbSt.enabled && wbSt.live && !alreadyDone) {
+              if (!state.worldBossPrevMode && ['farm', 'tower', 'quest'].includes(currentMode)) {
+                state.worldBossPrevMode = currentMode;
+              }
+              state.worldBossActiveEventId = evId || state.worldBossActiveEventId || 'active';
+              resetAntiLagTracker();
+              if (!wbSt.participating && !wbSt.inArena && !overlayBusy && typeof wbBridge.openAndJoin === 'function') {
+                await withStealth(() => wbBridge.openAndJoin());
+              }
+              state.worldBossNextAt = now + 3000;
+              setAction('Đang săn Boss Hoàng Kim Thế Giới');
+              return;
             }
-            setAction('Đang săn Boss Hoàng Kim Thế Giới');
-            return;
-          }
-          if (wbSt && wbSt.ok && !wbSt.live) {
-            if (wbSt.inArena && typeof wbBridge.closeArenaIfEnded === 'function') {
-              wbBridge.closeArenaIfEnded();
-            }
-            if (state.worldBossPrevMode && !live.dead && !overlayBusy) {
-              const prevM = state.worldBossPrevMode;
-              state.worldBossPrevMode = null;
-              if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
-                await withStealth(() => switchMode(prevM));
-                return;
+            if ((!wbSt.live || wbSt.dead || wbLoc.hudEnded) &&
+                (inActiveBoss || state.worldBossPrevMode || wbSt.inArena)) {
+              if (evId) state.worldBossDoneEventId = evId;
+              else if (state.worldBossActiveEventId && state.worldBossActiveEventId !== 'active') {
+                state.worldBossDoneEventId = state.worldBossActiveEventId;
+              }
+              state.worldBossActiveEventId = '';
+              if (typeof wbBridge.finishAndExitArena === 'function') {
+                await wbBridge.finishAndExitArena();
+              } else if (typeof wbBridge.closeArenaIfEnded === 'function') {
+                wbBridge.closeArenaIfEnded();
+              }
+              await sleep(250);
+              if (!live.dead && !overlayBusy) {
+                const afterLoc = wbBridge.getLocalState ? wbBridge.getLocalState() : { inTown: Boolean(wbSt.inTown || live.town) };
+                const prevM = state.worldBossPrevMode;
+                state.worldBossPrevMode = null;
+                state.lastMapCheckAt = 0;
+                if (prevM && ['farm', 'tower', 'quest'].includes(prevM)) {
+                  const backBtn = document.getElementById('bBack');
+                  if (prevM === 'farm' && afterLoc.inTown && backBtn && isVisible(backBtn)) {
+                    safeClick(backBtn);
+                  } else if (currentMode !== prevM || afterLoc.inTown) {
+                    await withStealth(() => switchMode(prevM));
+                  }
+                  setAction('Boss HK đã hạ — trở lại hoạt động trước đó');
+                  state.worldBossNextAt = now + 5000;
+                  return;
+                }
               }
             }
           }
         }
-        if (!inWbHkWin && state.worldBossPrevMode && !live.dead && !overlayBusy) {
-          const prevM = state.worldBossPrevMode;
-          state.worldBossPrevMode = null;
-          if (typeof wbBridge.closeArenaIfEnded === 'function') wbBridge.closeArenaIfEnded();
-          if (prevM && currentMode !== prevM && ['farm', 'tower'].includes(prevM)) {
-            await withStealth(() => switchMode(prevM));
-          }
+
+        if (inActiveBoss) {
+          resetAntiLagTracker();
+          setAction('Đang săn Boss Hoàng Kim Thế Giới');
+          return;
         }
       }
 

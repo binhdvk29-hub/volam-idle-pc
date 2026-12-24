@@ -177,7 +177,7 @@
       autoBuyLdt: false,         // Hết Lệnh Bài Dã Tẩu mới tự mua ở KTC
       buyQtyLdt: 1,              // Số lượng mua Lệnh Bài Dã Tẩu mỗi lần (1..5)
       autoBuyKnbQty: 0,          // Tự đổi KNB/ngày bằng Bạc (100k/KNB, 0 = tắt)
-      doWorldBossHk: true        // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 20h)
+      doWorldBossHk: true        // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 22h)
     };
   }
 
