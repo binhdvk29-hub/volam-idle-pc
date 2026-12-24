@@ -352,7 +352,7 @@ function registerIpc() {
       if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
       const code = await res.text();
       if (code.length < 10000) return { ok: false, error: 'short_body' };
-      if (gameJsCache.size >= 8) {
+      if (gameJsCache.size >= 2) {
         const oldestKey = gameJsCache.keys().next().value;
         if (oldestKey) gameJsCache.delete(oldestKey);
       }
@@ -368,6 +368,9 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
 app.commandLine.appendSwitch('disable-features', 'Translate');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768');
+app.commandLine.appendSwitch('disk-cache-size', '67108864');
+app.commandLine.appendSwitch('media-cache-size', '33554432');
 
 let flushOnQuitDone = false;
 app.on('before-quit', (event) => {

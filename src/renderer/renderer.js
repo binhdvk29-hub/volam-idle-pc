@@ -289,13 +289,6 @@
         </div>
       </div>
       <div class="webview-wrap">
-        <webview
-          id="wv_${index}"
-          src="${powered ? GAME_URL : 'about:blank'}"
-          partition="persist:tab_${index}"
-          preload="${escapeAttr(webviewPreloadUrl)}"
-          allowpopups="false"
-        ></webview>
         <div class="ultra-overlay ${tab.ultraLight ? '' : 'hidden'}" id="ultraOverlay_${index}"></div>
         <div class="tab-stopped-overlay ${powered ? 'hidden' : ''}" id="stoppedOverlay_${index}">
           <div class="tab-stopped-card">
@@ -307,9 +300,6 @@
       </div>
     `;
 
-    const wv = card.querySelector('webview');
-    webviewMap.set(index, wv);
-
     card.addEventListener(
       'pointerdown',
       (e) => {
@@ -317,40 +307,10 @@
       },
       true
     );
-    wv.addEventListener('focus', () => selectTab(index));
-    wv.addEventListener('ipc-message', (e) => {
-      if (e.channel === 'vlm-webview-pointerdown') selectTab(index);
-    });
 
-    wv.addEventListener('dom-ready', () => {
-      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
-      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
-      try {
-        wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight || config.tabs[index]?.muted));
-      } catch (_) {}
-      applyTabZoom(index);
-      injectIntoWebview(index);
-    });
-    wv.addEventListener('did-fail-load', (e) => {
-      if (!isTabPowered(index) || e?.isMainFrame === false || e?.errorCode === -3) return;
-      scheduleMaintRetry(index, 'Mất kết nối máy chủ — thử lại sau 45s');
-    });
-    wv.addEventListener('did-finish-load', () => {
-      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
-      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
-      clearMaintRetry(index);
-      applyTabZoom(index);
-      setTimeout(() => applyTabZoom(index), 150);
-      injectIntoWebview(index);
-      wv.executeJavaScript("(() => (document.title || '') + '\\n' + (document.body?.innerText?.slice(0, 180) || ''))()")
-        .then((snippet) => {
-          if (!isTabPowered(index)) return;
-          if (/bảo trì|maintenance|502|503|504|bad gateway|service unavailable/i.test(String(snippet || ''))) {
-            scheduleMaintRetry(index, 'Máy chủ bảo trì — thử lại sau 45s');
-          }
-        })
-        .catch(() => {});
-    });
+    if (powered) {
+      attachWebview(card, index, GAME_URL);
+    }
 
     card.querySelector(`#powerOnBtn_${index}`).addEventListener('click', () => {
       setTabPower(index, true);
@@ -483,6 +443,57 @@
     tabStopping.delete(index);
   }
 
+  function attachWebview(card, index, initialUrl) {
+    const existing = webviewMap.get(index);
+    if (existing) return existing;
+    const hostCard = card || webviewGrid.querySelector(`.tab-card[data-index="${index}"]`);
+    const wrap = hostCard && hostCard.querySelector('.webview-wrap');
+    if (!wrap) return null;
+    const wv = document.createElement('webview');
+    wv.id = `wv_${index}`;
+    wv.setAttribute('partition', `persist:tab_${index}`);
+    wv.setAttribute('preload', webviewPreloadUrl);
+    wv.setAttribute('allowpopups', 'false');
+    wv.setAttribute('src', initialUrl || GAME_URL);
+    wrap.insertBefore(wv, wrap.firstChild);
+    webviewMap.set(index, wv);
+
+    wv.addEventListener('focus', () => selectTab(index));
+    wv.addEventListener('ipc-message', (e) => {
+      if (e.channel === 'vlm-webview-pointerdown') selectTab(index);
+    });
+    wv.addEventListener('dom-ready', () => {
+      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
+      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
+      try {
+        wv.setAudioMuted(Boolean(config.tabs[index]?.ultraLight || config.tabs[index]?.muted));
+      } catch (_) {}
+      applyTabZoom(index);
+      injectIntoWebview(index);
+    });
+    wv.addEventListener('did-fail-load', (e) => {
+      if (!isTabPowered(index) || e?.isMainFrame === false || e?.errorCode === -3) return;
+      scheduleMaintRetry(index, 'Mất kết nối máy chủ — thử lại sau 45s');
+    });
+    wv.addEventListener('did-finish-load', () => {
+      const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
+      if (!isTabPowered(index) || !curUrl || curUrl === 'about:blank') return;
+      clearMaintRetry(index);
+      applyTabZoom(index);
+      setTimeout(() => applyTabZoom(index), 150);
+      injectIntoWebview(index);
+      wv.executeJavaScript("(() => (document.title || '') + '\\n' + (document.body?.innerText?.slice(0, 180) || ''))()")
+        .then((snippet) => {
+          if (!isTabPowered(index)) return;
+          if (/bảo trì|maintenance|502|503|504|bad gateway|service unavailable/i.test(String(snippet || ''))) {
+            scheduleMaintRetry(index, 'Máy chủ bảo trì — thử lại sau 45s');
+          }
+        })
+        .catch(() => {});
+    });
+    return wv;
+  }
+
   function finalizeStopTab(index, statusText) {
     cancelPendingStop(index);
     if (isTabPowered(index)) return;
@@ -491,12 +502,8 @@
     if (wv) {
       try { wv.stop(); } catch (_) {}
       try { wv.setAudioMuted(true); } catch (_) {}
-      try {
-        if (typeof wv.loadURL === 'function') wv.loadURL('about:blank');
-        else wv.src = 'about:blank';
-      } catch (_) {
-        wv.src = 'about:blank';
-      }
+      webviewMap.delete(index);
+      try { wv.remove(); } catch (_) {}
     }
     refreshTabHeaderStatic(index);
     renderSingleTabBar();
@@ -512,16 +519,19 @@
       tabStartTimers.delete(index);
     }
 
-    const wv = webviewMap.get(index);
+    let wv = webviewMap.get(index);
     if (powered) {
       clearMaintRetry(index);
       cancelPendingStop(index);
       tabPowered[index] = true;
       refreshTabHeaderStatic(index);
       renderSingleTabBar();
-      if (!wv) return;
       const stats = document.getElementById(`stats_${index}`);
       if (stats) stats.textContent = 'Đang mở & kết nối...';
+      if (!wv) {
+        wv = attachWebview(null, index, GAME_URL);
+        return;
+      }
       const curUrl = typeof wv.getURL === 'function' ? wv.getURL() : (wv.src || '');
       if (!curUrl || curUrl === 'about:blank') {
         try {
@@ -764,7 +774,7 @@
     const tab = config.tabs[index];
     if (!wv || !tab || !isTabPowered(index)) return;
     const isHiddenTab = config.layout === 'single' && index !== activeSingleIndex;
-    const dprCap = (config.layout === 'single' || config.tabCount <= 1) ? 1.5 : 1;
+    const dprCap = (!isHiddenTab && (config.layout === 'single' || config.tabCount <= 1)) ? 1.25 : 1;
     const payload = {
       tabIndex: index,
       username: tab.username,
@@ -774,6 +784,7 @@
       fpsLimit: config.fpsLimit,
       viewMode: config.viewMode,
       ultraLight: Boolean(tab.ultraLight),
+      muted: Boolean(tab.muted || tab.ultraLight),
       isHiddenTab,
       dprCap,
       autopilot: tab.autopilot

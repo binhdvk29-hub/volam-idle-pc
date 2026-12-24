@@ -2348,6 +2348,19 @@
     }
   }
 
+  function pruneChatDom() {
+    const ids = ['chatLines', 'u20lines', 'logBox', 'u20log'];
+    for (const id of ids) {
+      const box = document.getElementById(id);
+      if (!box || !box.children) continue;
+      let extra = box.children.length - 25;
+      while (extra > 0 && box.firstElementChild) {
+        box.removeChild(box.firstElementChild);
+        extra--;
+      }
+    }
+  }
+
   // ==================== MAIN LOOP ====================
   setInterval(async () => {
     if (state.exitingGame || state.loopRunning) return;
@@ -2408,6 +2421,19 @@
         syncFullscreenMode(true, true);
       }
 
+      // 2b. Dọn DOM chat/log mỗi 30s & xả cache map/canvas/audio cũ mỗi 5 phút
+      const memNow = Date.now();
+      if (isInGame()) {
+        if (!state.lastDomPruneAt || memNow - state.lastDomPruneAt >= 30000) {
+          state.lastDomPruneAt = memNow;
+          pruneChatDom();
+        }
+        if (!state.lastMemTrimAt || memNow - state.lastMemTrimAt >= 300000) {
+          state.lastMemTrimAt = memNow;
+          try { window.__VLM_MEM_TRIM__?.(false); } catch (_) {}
+        }
+      }
+
       // 3. Chống kẹt góc lag (chạy độc lập nếu bật trong Tuỳ Chọn)
       checkAntiLagCorner();
 
@@ -2451,6 +2477,10 @@
       applyViewMode(effectiveMode);
       syncFullscreenMode(Boolean(state.config.ultraLight), prevUltra);
       window.__VLM_SKIP_DRAW__ = Boolean(state.config.ultraLight);
+      window.__VLM_AUDIO_MUTED__ = Boolean(nextCfg.muted || state.config.ultraLight);
+      if (window.__VLM_AUDIO_MUTED__) {
+        try { window.__VLM_MEM_TRIM__?.(false); } catch (_) {}
+      }
       window.__VLM_DPR_CAP__ = Number(state.config.dprCap) || 1;
       if (prevDprCap !== window.__VLM_DPR_CAP__) {
         try { window.dispatchEvent(new Event('resize')); } catch (_) {}
