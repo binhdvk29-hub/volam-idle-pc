@@ -25,6 +25,7 @@ function createDefaultConfig() {
     layout: 'grid-2x2', // 'single' | 'grid-2x2' | 'grid-4col'
     fpsLimit: 30,       // 30 | 60
     viewMode: 'normal', // 'normal' | 'compact' | 'hide-map' | 'ultra-light'
+    disableGpu: false,
     tabs: Array.from({ length: MAX_TAB_COUNT }, (_, i) => createDefaultTab(i))
   };
 }
@@ -59,6 +60,7 @@ function loadConfig() {
     merged.tabs = tabs;
     merged.tabCount = Math.min(MAX_TAB_COUNT, Math.max(1, Number(merged.tabCount) || 4));
     merged.fpsLimit = Number(merged.fpsLimit) === 60 ? 60 : 30;
+    merged.disableGpu = Boolean(parsed.disableGpu);
     return merged;
   } catch (err) {
     console.error('[Config] Lỗi đọc cấu hình, dùng mặc định:', err);
@@ -364,6 +366,16 @@ function registerIpc() {
   });
 }
 
+function readEarlyDisableGpu() {
+  try {
+    const cfgPath = getConfigPath();
+    if (!fs.existsSync(cfgPath)) return false;
+    return Boolean(JSON.parse(fs.readFileSync(cfgPath, 'utf-8')).disableGpu);
+  } catch (_) {
+    return false;
+  }
+}
+
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
@@ -371,6 +383,11 @@ app.commandLine.appendSwitch('disable-features', 'Translate');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768');
 app.commandLine.appendSwitch('disk-cache-size', '67108864');
 app.commandLine.appendSwitch('media-cache-size', '33554432');
+if (readEarlyDisableGpu()) {
+  app.disableHardwareAcceleration();
+} else {
+  app.commandLine.appendSwitch('force-gpu-mem-available-mb', '256');
+}
 
 let flushOnQuitDone = false;
 app.on('before-quit', (event) => {

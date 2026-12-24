@@ -1446,6 +1446,8 @@ var __vlmClearU3 = function () {
     }
     U3.clear();
   }
+  if (typeof Xa !== "undefined" && Xa && typeof Xa.width === "number") { Xa.width = 0; Xa.height = 0; }
+  if (typeof Q3 !== "undefined" && Q3 && typeof Q3.width === "number") { Q3.width = 0; Q3.height = 0; }
 };
 
 var __vlmPruneMapImages = function () {
@@ -1460,10 +1462,48 @@ var __vlmPruneMapImages = function () {
       keep.add(parsed.pathname.replace(/^\\/+/, ""));
     } catch (_) {}
   };
+  const addAnimKey = (key) => {
+    if (!key || typeof E0 === "undefined" || !E0 || !E0.anim) return;
+    const anim = E0.anim[key];
+    if (!anim) return;
+    for (const sp of Object.values(anim)) {
+      if (sp && sp.f) addUrl("img/a/" + sp.f);
+    }
+  };
   try {
     if (typeof l !== "undefined" && l && l.bgImg) {
       addUrl(l.bgImg.currentSrc);
       addUrl(l.bgImg.src);
+    }
+    if (typeof Jt === "function") {
+      const hero = Jt();
+      if (hero) {
+        if (hero.img) addUrl(hero.img);
+        if (hero.anim) addAnimKey(hero.anim);
+      }
+    }
+    if (typeof _1 === "function") {
+      const liveEnemies = _1();
+      if (Array.isArray(liveEnemies)) {
+        for (const e of liveEnemies) {
+          if (e && e.anim) addAnimKey(e.anim);
+        }
+      }
+    }
+    if (typeof AA === "function" && typeof o !== "undefined" && o && typeof d0 !== "undefined" &&
+        typeof l !== "undefined" && l && !l.town && !l.tower && !l.dg && typeof r0 !== "undefined" && r0) {
+      const zone = AA(Math.min(o.stage || 1, d0));
+      if (zone) {
+        const ids = Array.isArray(zone.m) ? zone.m.slice() : [];
+        if (zone.boss != null) ids.push(zone.boss);
+        for (const id of ids) {
+          const mon = r0[id];
+          if (mon) {
+            if (mon.img) addUrl(mon.img);
+            if (mon.anim) addAnimKey(mon.anim);
+          }
+        }
+      }
     }
     if (typeof MapsEngine !== "undefined" && MapsEngine && typeof MapsEngine.getMap === "function") {
       const mapId = (typeof l !== "undefined" && l && l.town && typeof E0 !== "undefined" && E0.town)
@@ -1486,7 +1526,7 @@ var __vlmPruneMapImages = function () {
   } catch (_) {}
   let freed = 0;
   for (const k of Object.keys(of)) {
-    if (!/(?:^|\\/)(?:maps\\/|img\\/bg\\/|bg\\/)/i.test(k)) continue;
+    if (!/(?:^|\\/)(?:maps|img\\/bg|bg|img\\/a)\\//i.test(k)) continue;
     const img = of[k];
     if (!img) { delete of[k]; continue; }
     if (typeof l !== "undefined" && l && img === l.bgImg) continue;

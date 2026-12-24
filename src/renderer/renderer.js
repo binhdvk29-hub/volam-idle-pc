@@ -43,6 +43,7 @@
   const apEnsureCombat = document.getElementById('apEnsureCombat');
   const apAutoSell = document.getElementById('apAutoSell');
   const apAntiLagCorner = document.getElementById('apAntiLagCorner');
+  const apDisableGpu = document.getElementById('apDisableGpu');
   const apAntiLagDelaySec = document.getElementById('apAntiLagDelaySec');
   const apIdleSec = document.getElementById('apIdleSec');
   const apZoomRange = document.getElementById('apZoomRange');
@@ -774,7 +775,7 @@
     const tab = config.tabs[index];
     if (!wv || !tab || !isTabPowered(index)) return;
     const isHiddenTab = config.layout === 'single' && index !== activeSingleIndex;
-    const dprCap = (!isHiddenTab && (config.layout === 'single' || config.tabCount <= 1)) ? 1.25 : 1;
+    const dprCap = 1;
     const payload = {
       tabIndex: index,
       username: tab.username,
@@ -1116,6 +1117,7 @@
     apEnsureCombat.checked = ap.ensureAutoCombat !== false;
     apAutoSell.checked = Boolean(ap.autoSellTown);
     apAntiLagCorner.checked = ap.antiLagCorner !== false;
+    if (apDisableGpu) apDisableGpu.checked = Boolean(config.disableGpu);
     apAntiLagDelaySec.value = String(ap.antiLagDelaySec ?? 12);
     apIdleSec.value = String(ap.autoCloseIdleSec ?? 12);
     setZoomModalControls(tab.zoomPercent);
@@ -1368,6 +1370,7 @@
 
     document.getElementById('saveSingleAutoBtn').addEventListener('click', async () => {
       const idx = activeAutoModalTab;
+      config.disableGpu = Boolean(apDisableGpu && apDisableGpu.checked);
       config.tabs[idx].ultraLight = apUltraLight.checked;
       config.tabs[idx].zoomPercent = clampZoom(apZoomPercent.value);
       config.tabs[idx].autopilot = {
@@ -1384,6 +1387,7 @@
 
     document.getElementById('applyAllTabsAutoBtn').addEventListener('click', async () => {
       const common = collectAutoForm();
+      config.disableGpu = Boolean(apDisableGpu && apDisableGpu.checked);
       const ultraAll = apUltraLight.checked;
       const zoomAll = clampZoom(apZoomPercent.value);
       for (let i = 0; i < 4; i++) {
