@@ -250,8 +250,19 @@
         <div class="checkbox-grid">
           <label class="chk"><input type="checkbox" id="apAutoRewards" /> Tự mở Hồng Bao / Đại Hồng Bao &amp; nhận Thành tựu (Phần thưởng)</label>
           <label class="chk"><input type="checkbox" id="apAssassinBoat" /> Sau Dã Tẩu: đi nốt Sát Thủ (≤ 20 lệnh bài/ngày) &amp; thuyền Phong Lăng Độ</label>
-          <label class="chk"><input type="checkbox" id="apAutoLdt" /> Tự dùng Lệnh Bài Dã Tẩu khi hết lượt cơ bản (tối đa 5/ngày)</label>
-          <label class="chk"><input type="checkbox" id="apAutoBuyLdt" /> Hết Lệnh Bài trong túi: tự mua tại Kỳ Trân Các</label>
+        </div>
+        <div class="buff-cfg-list">
+          <div class="buff-cfg-row">
+            <label class="chk buff-use"><input type="checkbox" id="apAutoLdt" /> Tự dùng Lệnh Bài Dã Tẩu khi hết lượt cơ bản</label>
+            <label class="buff-qty">SL <input type="number" id="apUseQtyLdt" min="0" max="100" value="0" /></label>
+          </div>
+          <div class="buff-cfg-row">
+            <label class="chk buff-use"><input type="checkbox" id="apAutoBuyLdt" /> Hết Lệnh Bài trong túi: tự mua tại Kỳ Trân Các (20 KNB)</label>
+            <label class="buff-qty">SL <input type="number" id="apBuyQtyLdt" min="0" max="100" value="1" /></label>
+          </div>
+        </div>
+        <div class="buff-cfg-hint">
+          Nhập 1–100 hoặc 0 = tối đa máy chủ (hiện 100/ngày, +1 lượt/cái).
         </div>
         <div class="form-row">
           <label>Tự đổi KNB mỗi ngày từ Bạc (100.000 lượng / KNB, 0 = tắt)</label>

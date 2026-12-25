@@ -74,7 +74,9 @@
   const apAutoRewards = document.getElementById('apAutoRewards');
   const apAssassinBoat = document.getElementById('apAssassinBoat');
   const apAutoLdt = document.getElementById('apAutoLdt');
+  const apUseQtyLdt = document.getElementById('apUseQtyLdt');
   const apAutoBuyLdt = document.getElementById('apAutoBuyLdt');
+  const apBuyQtyLdt = document.getElementById('apBuyQtyLdt');
   const apBuyKnbQty = document.getElementById('apBuyKnbQty');
 
   // Update controls
@@ -1149,7 +1151,10 @@
     apAutoRewards.checked = Boolean(ap.autoRewards);
     apAssassinBoat.checked = ap.doAssassinBoat !== false;
     apAutoLdt.checked = ap.autoUseLdt !== false;
+    apUseQtyLdt.value = String(Math.min(100, Math.max(0, Number(ap.useQtyLdt) || 0)));
     apAutoBuyLdt.checked = Boolean(ap.autoBuyLdt);
+    const savedBuyLdt = Number(ap.buyQtyLdt);
+    apBuyQtyLdt.value = String(Number.isFinite(savedBuyLdt) && ap.buyQtyLdt !== undefined && ap.buyQtyLdt !== '' ? Math.min(100, Math.max(0, Math.floor(savedBuyLdt))) : 1);
     apBuyKnbQty.value = String(Math.min(1000, Math.max(0, Number(ap.autoBuyKnbQty) || 0)));
   }
 
@@ -1160,6 +1165,12 @@
     const farmZone = isAutoLevel ? (Number(prevAp.farmZone) || 0) : (Number.isFinite(parsedZ) ? parsedZ : 0);
     const farmAlt = isAutoLevel ? (Number(prevAp.farmAlt) || 0) : (Number.isFinite(parsedA) ? parsedA : 0);
     const clampQty = (el) => Math.min(100, Math.max(1, Math.floor(Number(el.value) || 1)));
+    const clampLdtQty = (el, fallback) => {
+      const raw = String(el?.value ?? '').trim();
+      if (raw === '') return fallback;
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.floor(n))) : fallback;
+    };
     return {
       enabled: apEnabled.checked,
       stealthMode: apStealth.checked,
@@ -1195,8 +1206,10 @@
       evChristmasTree: evChristmasTree.checked,
       autoRewards: apAutoRewards.checked,
       doAssassinBoat: apAssassinBoat.checked,
-      autoUseLdt: apAutoLdt.checked || apAutoBuyLdt.checked,
+      autoUseLdt: apAutoLdt.checked,
+      useQtyLdt: clampLdtQty(apUseQtyLdt, 0),
       autoBuyLdt: apAutoBuyLdt.checked,
+      buyQtyLdt: clampLdtQty(apBuyQtyLdt, 1),
       autoBuyKnbQty: Math.min(1000, Math.max(0, Math.floor(Number(apBuyKnbQty.value) || 0)))
     };
   }

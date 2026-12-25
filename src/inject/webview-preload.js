@@ -735,7 +735,7 @@ window.__VLM_GAME_STATE__ = {
       return Math.max(byDay, byExtra);
     }, 0);
     const dtHardCap = 140;
-    const ldtCap = 100;
+    const ldtCap = (typeof T4 === "number" && T4 > 0) ? (T4 | 0) : 100;
     const dthtCount = safe(function () { return typeof N === "function" ? (N("misc", "dtht") | 0) : 0; }, 0);
     const dtFinishUsed = safe(function () { return dtProg ? (Number(dtProg.finishUsed) || 0) : 0; }, 0);
     const dtTaskSig = safe(function () {
@@ -993,6 +993,21 @@ window.__VLM_GAME_ACTIONS__ = {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
   },
+  setAutoLdt: function (enabled) {
+    if (typeof o === "undefined" || !o || !o.fac) {
+      return { ok: false, reason: "no_char" };
+    }
+    try {
+      const want = Boolean(enabled);
+      const changed = (o.autoLdt !== false) !== want;
+      o.autoLdt = want;
+      const serverAuth = typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive();
+      if (changed && !serverAuth && typeof $ === "function") $();
+      return { ok: true, changed, autoLdt: want };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
   useDaTauTicketIfReady: async function (maxUses) {
     if (typeof o === "undefined" || !o || !o.fac || typeof nA !== "function" || typeof Qe !== "function" || typeof N !== "function" || typeof f2 !== "function") {
       return { ok: false, reason: "no_fn" };
@@ -1005,21 +1020,25 @@ window.__VLM_GAME_ACTIONS__ = {
       }
       const minLv = typeof kA === "number" ? kA : 20;
       if ((o.lvl | 0) < minLv) return { ok: false, reason: "low_lvl" };
-      const capUses = maxUses > 0 ? Math.min(100, Math.floor(Number(maxUses) || 100)) : 100;
+      const serverCap = (typeof T4 === "number" && T4 > 0) ? (T4 | 0) : 100;
+      const capUses = maxUses > 0 ? Math.min(serverCap, Math.floor(Number(maxUses) || serverCap)) : serverCap;
       const dt = nA();
       const ldtNow = N("misc", "ldt") | 0;
       const beforeLim = Qe();
       const beforeUsed = typeof localDaTauTokenUses === "function"
         ? (Number(localDaTauTokenUses(dt)) || 0)
         : Math.max((dt.ldtDay === dt.day ? (dt.ldtUsed | 0) : 0), Math.ceil((dt.extra || 0) / 20));
-      if (beforeUsed >= capUses || beforeUsed >= 100 || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
+      if (beforeUsed >= capUses || beforeUsed >= serverCap || (dt.today | 0) >= 140 || (dt.today | 0) < beforeLim || ldtNow <= 0) {
         return { ok: true, used: false, today: dt.today | 0, limit: beforeLim, ldt: ldtNow, ldtUsed: beforeUsed };
       }
       const res = await Promise.resolve(f2(true));
       const dtAfter = nA();
       const afterLim = Qe();
       const afterLdt = N("misc", "ldt") | 0;
-      return { ok: true, used: Boolean(res !== false && (afterLim > beforeLim || afterLdt < ldtNow)), today: dtAfter.today | 0, limit: afterLim, ldt: afterLdt };
+      const afterUsed = typeof localDaTauTokenUses === "function"
+        ? (Number(localDaTauTokenUses(dtAfter)) || 0)
+        : Math.max((dtAfter.ldtDay === dtAfter.day ? (dtAfter.ldtUsed | 0) : 0), Math.ceil((dtAfter.extra || 0) / 20));
+      return { ok: true, used: Boolean(res !== false && (afterLim > beforeLim || afterLdt < ldtNow)), today: dtAfter.today | 0, limit: afterLim, ldt: afterLdt, ldtUsed: afterUsed };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }

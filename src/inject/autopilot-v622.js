@@ -55,6 +55,7 @@
         autoRewards: false,
         doAssassinBoat: true,
         autoUseLdt: true,
+        useQtyLdt: 0,
         autoBuyLdt: false,
         buyQtyLdt: 1,
         autoBuyKnbQty: 0,
@@ -106,6 +107,7 @@
     loadingLastRetryAt: 0,
     rewardBlockerSince: 0,
     rewardRetryClickAt: 0,
+    lastRewardRetryClickAt: 0,
     rewardRetryClicks: 0,
     rewardBlockerWarn: '',
     emptyMapSince: 0,
@@ -1665,6 +1667,21 @@
         if (eqVisible || sqlErr || now - state.txFrozenSince >= 15000) {
           setAction(live.storageFrozen ? 'Chờ mở khóa lưu dữ liệu...' : 'Chờ máy chủ xác nhận giao dịch...');
         }
+        // Tự bấm ngay nút "Xác nhận giao dịch Phần thưởng" / "Thử xác nhận lại" (khớp Clone v1.0.41)
+        if (now - (state.lastRewardRetryClickAt || 0) >= 4000) {
+          const retryBtn =
+            document.getElementById('christmasRewardRetry') ||
+            document.getElementById('christmasRetry') ||
+            document.getElementById('localRewardRetry') ||
+            Array.from(document.querySelectorAll('.christmas-warning button, #mBody button')).find((b) =>
+              isVisible(b) && !b.disabled && /xác nhận giao dịch phần thưởng|thử xác nhận lại/i.test((b.textContent || '').trim())
+            );
+          if (retryBtn && isVisible(retryBtn) && !retryBtn.disabled) {
+            state.lastRewardRetryClickAt = now;
+            safeClick(retryBtn);
+            setAction('Tự xác nhận giao dịch Phần thưởng');
+          }
+        }
         return;
       }
       state.txFrozenSince = 0;
@@ -1824,27 +1841,47 @@
 
       // 2. Dã Tẩu / Lệnh Bài Dã Tẩu / Sát Thủ (ưu tiên nếu chưa xong giới hạn ngày)
       const dtToday = live?.dtToday != null ? live.dtToday : Number(save?.dt?.today ?? dtLimit);
-      if (ap.doQuestHelper && dtToday < 140 && dtToday >= dtLimit && ap.autoUseLdt !== false &&
+      const srvLdtCap = (live?.ldtMax | 0) > 0 ? (live.ldtMax | 0) : ((live?.ldtCap | 0) > 0 ? (live.ldtCap | 0) : 100);
+      const rawUseQ = Number(ap.useQtyLdt);
+      const effUseCap = (ap.autoUseLdt === false) ? 0 : (Number.isFinite(rawUseQ) && rawUseQ > 0 ? Math.min(srvLdtCap, Math.floor(rawUseQ)) : srvLdtCap);
+      const rawBuyQ = Number(ap.buyQtyLdt);
+      const effBuyCap = !ap.autoBuyLdt ? 0 : (Number.isFinite(rawBuyQ) && rawBuyQ > 0 ? Math.min(srvLdtCap, Math.floor(rawBuyQ)) : srvLdtCap);
+      const actionsLdt = window.__VLM_GAME_ACTIONS__;
+      const wantAutoLdt = Boolean(ap.doQuestHelper && effUseCap > (live?.ldtUsed | 0));
+      if (actionsLdt && typeof actionsLdt.setAutoLdt === 'function' && live && typeof live.autoLdt === 'boolean' && live.autoLdt !== wantAutoLdt) {
+        actionsLdt.setAutoLdt(wantAutoLdt);
+      }
+      if (ap.doQuestHelper && dtToday < 140 && (effUseCap > 0 || effBuyCap > 0) &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - state.lastLdtAt > 20000 && !overlayBusy) {
-        const actions = window.__VLM_GAME_ACTIONS__;
+        const actions = actionsLdt;
         if (actions && typeof actions.useDaTauTicketIfReady === 'function') {
-          state.lastLdtAt = now;
-          const ldtRes = await runWithTxLock(async () => {
-            if (!live?.dtCanUseLdt && ap.autoBuyLdt && (live?.ldtCount | 0) <= 0 &&
-                (live?.ldtUsed | 0) < (live?.ldtCap || 100) && (live?.ldtMua | 0) < (live?.ldtMax || 100) &&
-                now - (state.lastLdtBuyFailAt || 0) >= 300000 &&
-                typeof actions.buyKtcItem === 'function') {
-              const bRes = await actions.buyKtcItem('ldt', 1).catch(() => null);
-              if (bRes && bRes.reason === 'limit_or_currency') {
-                state.lastLdtBuyFailAt = Date.now();
+          const needUseNow = dtToday >= dtLimit && effUseCap > 0 && (live?.ldtUsed | 0) < effUseCap;
+          const remByBuyCfg = effBuyCap > 0 ? Math.max(0, effBuyCap - (live?.ldtMua | 0)) : 0;
+          const wantBuy = effUseCap > 0
+            ? Math.min(remByBuyCfg, Math.max(0, effUseCap - (live?.ldtUsed | 0) - (live?.ldtCount | 0)))
+            : remByBuyCfg;
+          if ((needUseNow && (live?.ldtCount | 0) > 0) ||
+              (wantBuy > 0 && (dtToday >= dtLimit || effUseCap === 0) && now - (state.lastLdtBuyFailAt || 0) >= 300000 && typeof actions.buyKtcItem === 'function')) {
+            state.lastLdtAt = now;
+            const ldtRes = await runWithTxLock(async () => {
+              if (wantBuy > 0 && (dtToday >= dtLimit || effUseCap === 0) &&
+                  now - (state.lastLdtBuyFailAt || 0) >= 300000 &&
+                  typeof actions.buyKtcItem === 'function') {
+                const bRes = await actions.buyKtcItem('ldt', wantBuy).catch(() => null);
+                if (bRes && bRes.reason === 'limit_or_currency') {
+                  state.lastLdtBuyFailAt = Date.now();
+                }
+                await waitTxIdle(4000);
               }
-              await waitTxIdle(4000);
+              if (needUseNow) {
+                return actions.useDaTauTicketIfReady(effUseCap).catch(() => null);
+              }
+              return null;
+            }, 3000);
+            if (ldtRes && ldtRes.used) {
+              setAction(`Dùng Lệnh Bài Dã Tẩu (${ldtRes.ldtUsed || '?'}/${effUseCap}, giới hạn ${ldtRes.limit})`);
+              return;
             }
-            return actions.useDaTauTicketIfReady(100).catch(() => null);
-          }, 3000);
-          if (ldtRes && ldtRes.used) {
-            setAction(`Dùng Lệnh Bài Dã Tẩu (giới hạn ${ldtRes.limit})`);
-            return;
           }
         }
       }
