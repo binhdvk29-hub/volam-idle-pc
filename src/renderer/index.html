@@ -142,8 +142,8 @@
           <input type="number" id="apAntiLagDelaySec" min="5" max="60" value="12" />
         </div>
         <div class="form-row">
-          <label>Tự đóng bảng phụ sau khi rảnh (giây)</label>
-          <input type="number" id="apIdleSec" min="0" max="120" value="12" />
+          <label>Tự đóng cửa sổ chức năng sau khi rảnh (giây, 0 = không tắt)</label>
+          <input type="number" id="apIdleSec" min="0" max="300" value="0" />
         </div>
         <div class="form-row zoom-row">
           <label>Thu phóng giao diện Tab (%)</label>
@@ -229,6 +229,24 @@
             <option value="corner">Ôm góc (đứng 1 trong 4 góc vuông bản đồ)</option>
             <option value="off">Tắt né đòn</option>
           </select>
+        </div>
+
+        <div class="form-row">
+          <label>Giới hạn tầng Leo Tháp / ngày (0 = không giới hạn)</label>
+          <input type="number" id="apTowerDailyLimit" min="0" max="50000" value="0" />
+        </div>
+        <div class="form-row">
+          <label>Khi đạt giới hạn tầng Tháp</label>
+          <select id="apTowerAfterLimit">
+            <option value="farm">Chuyển sang Luyện công</option>
+            <option value="keep">Vẫn giữ trong Tháp</option>
+          </select>
+        </div>
+        <div class="buff-cfg-list">
+          <div class="buff-cfg-row">
+            <label class="chk buff-use"><input type="checkbox" id="apTowerAntiStuck" /> Chống kẹt Tháp (rút ra nghỉ khi chết 3 lần / 3p không giảm HP)</label>
+            <label class="buff-qty">Nghỉ (p) <input type="number" id="apTowerStuckCd" min="2" max="180" value="10" /></label>
+          </div>
         </div>
 
         <div class="note-box">

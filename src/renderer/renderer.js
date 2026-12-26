@@ -67,6 +67,10 @@
   const apMainSkill = document.getElementById('apMainSkill');
   const apTargetPriority = document.getElementById('apTargetPriority');
   const apTowerKite = document.getElementById('apTowerKite');
+  const apTowerDailyLimit = document.getElementById('apTowerDailyLimit');
+  const apTowerAfterLimit = document.getElementById('apTowerAfterLimit');
+  const apTowerAntiStuck = document.getElementById('apTowerAntiStuck');
+  const apTowerStuckCd = document.getElementById('apTowerStuckCd');
   const evChristmasCheckIn = document.getElementById('evChristmasCheckIn');
   const evChristmasEscort = document.getElementById('evChristmasEscort');
   const evChristmasBoss = document.getElementById('evChristmasBoss');
@@ -824,8 +828,7 @@
     const bar = document.getElementById('eventSummaryBar');
     if (!bar) return;
     const now = Date.now();
-    const wbTg = computeNextSlotCountdown([[12, 0, 35], [20, 0, 35]], now);
-    const bossHk = computeNextSlotCountdown([[12, 0, 20], [15, 30, 20], [19, 30, 20], [22, 0, 20]], now);
+    const wbHk = computeNextSlotCountdown([[12, 0, 30], [22, 0, 30]], now);
 
     let onlineCnt = 0;
     let dtRemCnt = 0;
@@ -843,33 +846,42 @@
       if (tel?.recoveryCount > 0) recTotal += Number(tel.recoveryCount) || 0;
     }
 
-    const tgHtml = wbTg.liveNow
-      ? '<span class="ev-pill ev-live">🔥 Boss TG: ĐANG MỞ</span>'
-      : `<span class="ev-pill">🐉 Boss TG: <span class="ev-gold">${formatBuffShort(wbTg.waitSec)}</span></span>`;
-    const hkHtml = bossHk.liveNow
-      ? '<span class="ev-pill ev-live">⚔ Boss HK: ĐANG MỞ</span>'
-      : `<span class="ev-pill">👹 Boss HK: <span class="ev-gold">${formatBuffShort(bossHk.waitSec)}</span></span>`;
+    const hkHtml = wbHk.liveNow
+      ? '<span class="ev-pill ev-live">🔥 Boss HK Thế Giới: ĐANG MỞ</span>'
+      : `<span class="ev-pill">🐉 Boss HK Thế Giới (12h &amp; 22h): <span class="ev-gold">${formatBuffShort(wbHk.waitSec)}</span></span>`;
     const summaryRight = `Online: <span class="ev-gold">${onlineCnt}/${config.tabCount}</span> • Còn DT: <span class="ev-gold">${dtRemCnt}</span> • Còn PB: <span class="ev-gold">${dgRemCnt}</span>${recTotal > 0 ? ` • Phục hồi: <span class="ev-gold">↻${recTotal}</span>` : ''}`;
-    bar.innerHTML = `<div class="ev-left">${tgHtml}${hkHtml}</div><div class="ev-right">${summaryRight}</div>`;
+    bar.innerHTML = `<div class="ev-left">${hkHtml}</div><div class="ev-right">${summaryRight}</div>`;
   }
 
   function startTelemetryLoop() {
     renderEventSummaryBar();
+    let telemetryBusy = false;
     setInterval(async () => {
-      for (let i = 0; i < config.tabCount; i++) {
-        if (!isTabPowered(i)) continue;
-        const wv = webviewMap.get(i);
-        if (!wv) continue;
-        try {
-          const tel = await wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.getStatus()');
-          if (tel && isTabPowered(i)) {
-            telemetryMap.set(i, tel);
-            renderTabTelemetry(i, tel);
-          }
-        } catch (_) {}
+      if (telemetryBusy) return;
+      telemetryBusy = true;
+      try {
+        const tasks = [];
+        for (let i = 0; i < config.tabCount; i++) {
+          if (!isTabPowered(i)) continue;
+          const wv = webviewMap.get(i);
+          if (!wv) continue;
+          tasks.push(
+            wv.executeJavaScript('window.__VLM_PC_BRIDGE__?.getStatus()')
+              .then((tel) => {
+                if (tel && isTabPowered(i)) {
+                  telemetryMap.set(i, tel);
+                  renderTabTelemetry(i, tel);
+                }
+              })
+              .catch(() => {})
+          );
+        }
+        await Promise.allSettled(tasks);
+        renderEventSummaryBar();
+        if (config.layout === 'single') renderSingleTabBar();
+      } finally {
+        telemetryBusy = false;
       }
-      renderEventSummaryBar();
-      if (config.layout === 'single') renderSingleTabBar();
     }, 2500);
   }
 
@@ -1121,7 +1133,7 @@
     apAntiLagCorner.checked = ap.antiLagCorner !== false;
     if (apDisableGpu) apDisableGpu.checked = Boolean(config.disableGpu);
     apAntiLagDelaySec.value = String(ap.antiLagDelaySec ?? 12);
-    apIdleSec.value = String(ap.autoCloseIdleSec ?? 12);
+    apIdleSec.value = String(Math.min(300, Math.max(0, Number(ap.autoCloseIdleSec) || 0)));
     setZoomModalControls(tab.zoomPercent);
     apAutoTtsp.checked = Boolean(ap.autoUseTtsp);
     apAutoTt.checked = Boolean(ap.autoUseTt);
@@ -1144,6 +1156,10 @@
     apMainSkill.value = ap.mainSkillName || '';
     apTargetPriority.value = ap.targetPriority || 'near';
     apTowerKite.value = ap.towerKiteMode || 'auto';
+    if (apTowerDailyLimit) apTowerDailyLimit.value = String(Math.min(50000, Math.max(0, Math.floor(Number(ap.towerDailyLimit) || 0))));
+    if (apTowerAfterLimit) apTowerAfterLimit.value = ap.towerAfterLimitMode === 'keep' ? 'keep' : 'farm';
+    if (apTowerAntiStuck) apTowerAntiStuck.checked = Boolean(ap.towerAntiStuck);
+    if (apTowerStuckCd) apTowerStuckCd.value = String(Math.min(180, Math.max(2, Math.floor(Number(ap.towerStuckCooldownMin) || 10))));
     evChristmasCheckIn.checked = Boolean(ap.evChristmasCheckIn);
     evChristmasEscort.checked = Boolean(ap.evChristmasEscort);
     evChristmasBoss.checked = Boolean(ap.evChristmasBoss);
@@ -1178,7 +1194,7 @@
       autoSellTown: apAutoSell.checked,
       antiLagCorner: apAntiLagCorner.checked,
       antiLagDelaySec: Math.min(60, Math.max(5, Number(apAntiLagDelaySec.value) || 12)),
-      autoCloseIdleSec: Math.max(0, Number(apIdleSec.value) || 12),
+      autoCloseIdleSec: Math.min(300, Math.max(0, Math.floor(Number(apIdleSec.value) || 0))),
       autoUseTtsp: apAutoTtsp.checked || apAutoBuyTtsp.checked,
       autoUseTt: apAutoTt.checked || apAutoBuyTt.checked,
       autoUseQht: apAutoQht.checked || apAutoBuyQht.checked,
@@ -1200,6 +1216,10 @@
       mainSkillName: apMainSkill.value,
       targetPriority: apTargetPriority.value || 'near',
       towerKiteMode: apTowerKite.value,
+      towerDailyLimit: Math.min(50000, Math.max(0, Math.floor(Number(apTowerDailyLimit?.value) || 0))),
+      towerAfterLimitMode: apTowerAfterLimit?.value === 'keep' ? 'keep' : 'farm',
+      towerAntiStuck: Boolean(apTowerAntiStuck?.checked),
+      towerStuckCooldownMin: Math.min(180, Math.max(2, Math.floor(Number(apTowerStuckCd?.value) || 10))),
       evChristmasCheckIn: evChristmasCheckIn.checked,
       evChristmasEscort: evChristmasEscort.checked,
       evChristmasBoss: evChristmasBoss.checked,

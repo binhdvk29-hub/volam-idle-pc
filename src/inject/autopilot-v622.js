@@ -22,7 +22,7 @@
       autopilot: {
         enabled: false,
         stealthMode: true,
-        autoCloseIdleSec: 12,
+        autoCloseIdleSec: 0,
         doDailyGifts: true,
         doQuestHelper: true,
         doDungeon: true,
@@ -33,6 +33,10 @@
         farmAlt: 0,
         mainSkillName: '',
         towerKiteMode: 'auto',
+        towerDailyLimit: 0,
+        towerAfterLimitMode: 'farm',
+        towerAntiStuck: false,
+        towerStuckCooldownMin: 10,
         autoSellTown: false,
         autoRide: false,
         ensureAutoCombat: true,
@@ -98,6 +102,15 @@
     dtTaskSince: 0,
     lastDtFinishAt: 0,
     lastDtGoldSubmitAt: 0,
+    towerStuckUntil: 0,
+    towerStuckFloor: 0,
+    towerStuckSince: 0,
+    towerStuckDeaths: 0,
+    towerLastDead: false,
+    towerMinEnemyHpPct: 101,
+    towerNoDmgSince: 0,
+    towerStuckLvl: 0,
+    towerStuckReason: '',
     adHocWorldBoss: null,
     lastHumanAt: Date.now(),
     loadingLastCount: '',
@@ -451,7 +464,8 @@
 
   function checkIdleAutoClose() {
     if (state.busy || state.exitingGame || isManualPaused()) return;
-    const idleSec = Number(state.config.autopilot.autoCloseIdleSec) || 12;
+    const rawIdle = Number(state.config.autopilot.autoCloseIdleSec);
+    const idleSec = Number.isFinite(rawIdle) ? Math.max(0, rawIdle) : 0;
     if (idleSec <= 0) return;
     if (Date.now() - state.lastHumanAt < idleSec * 1000) return;
 
@@ -2038,24 +2052,129 @@
         }
       }
 
-      // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp
-      if (ap.afterDailyMode === 'tower') {
+      // 5. Sau khi xong hoạt động ngày -> Luyện công (39 map) hoặc Leo Tháp (có Giới hạn tầng/ngày & Chống kẹt Tháp)
+      const curLvlMain = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
+      if (state.towerStuckUntil > 0 && (curLvlMain > state.towerStuckLvl || now >= state.towerStuckUntil)) {
+        state.towerStuckUntil = 0;
+        state.towerStuckDeaths = 0;
+        state.towerStuckSince = 0;
+        state.towerMinEnemyHpPct = 101;
+        state.towerNoDmgSince = 0;
+      }
+      const inTowerCooldown = Boolean(ap.towerAntiStuck && state.towerStuckUntil > now);
+      const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
+
+      const curBestFl = Math.max(Number(live?.towerBest) || 0, Number(live?.towerCurFloor) || 0);
+      const vnDayKey = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+      const tdKey = 'vlm_tower_daily_v1_' + String(live?.characterId || 'default');
+      let td = { date: vnDayKey, startFloor: curBestFl };
+      try {
+        const rawTd = localStorage.getItem(tdKey);
+        if (rawTd) {
+          const parsedTd = JSON.parse(rawTd);
+          if (parsedTd && parsedTd.date === vnDayKey && Number(parsedTd.startFloor) > 0) td = parsedTd;
+        }
+      } catch (_) {}
+      if (curBestFl > 0 && (!td.startFloor || td.startFloor <= 0 || curBestFl < td.startFloor)) {
+        td.startFloor = curBestFl;
+      }
+      try { localStorage.setItem(tdKey, JSON.stringify(td)); } catch (_) {}
+      const towerTodayCount = (curBestFl > 0 && td.startFloor > 0) ? Math.max(0, curBestFl - td.startFloor) : 0;
+      const towerDailyLimit = Math.max(0, Math.floor(Number(ap.towerDailyLimit) || 0));
+      const reachedTowerDailyLimit = Boolean(
+        ap.afterDailyMode === 'tower' &&
+        towerDailyLimit > 0 &&
+        towerTodayCount >= towerDailyLimit &&
+        ap.towerAfterLimitMode !== 'keep'
+      );
+
+      if (ap.afterDailyMode === 'tower' && !inTowerCooldown && !reachedTowerDailyLimit) {
         if (currentMode !== 'tower') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
             await withStealth(() => switchMode('tower'));
           }
         } else {
+          if (ap.towerAntiStuck && live?.inTower && !overlayBusy && !live?.inWorldBossArena) {
+            const curFl = (Number(live.towerCurFloor) || 0) > 0 ? Number(live.towerCurFloor) : (Number(live.towerBest) || 0);
+            if (!state.towerStuckSince || curFl !== state.towerStuckFloor) {
+              state.towerStuckFloor = curFl;
+              state.towerStuckSince = now;
+              state.towerStuckDeaths = 0;
+              state.towerMinEnemyHpPct = 101;
+              state.towerNoDmgSince = now;
+            }
+            const hpPct = (typeof live.towerEnemyHpPct === 'number' && Number.isFinite(live.towerEnemyHpPct))
+              ? live.towerEnemyHpPct
+              : -1;
+            if (live.enemyCount <= 0 || live.dead || live.inTransition) {
+              state.towerNoDmgSince = now;
+            } else if (hpPct >= 0 && (state.towerMinEnemyHpPct > 100 || hpPct <= state.towerMinEnemyHpPct - 2)) {
+              state.towerMinEnemyHpPct = hpPct;
+              state.towerNoDmgSince = now;
+            }
+            const isDeadTower = Boolean(live.dead);
+            if (isDeadTower && !state.towerLastDead) state.towerStuckDeaths++;
+            state.towerLastDead = isDeadTower;
+            const maxFloorMin = curFl >= 6000 ? 35 : (curFl >= 3000 ? 25 : (curFl >= 1000 ? 15 : 8));
+            const stuckByDeaths = state.towerStuckDeaths >= 3;
+            const stuckByNoDmg = hpPct >= 0 && state.towerNoDmgSince > 0 && (now - state.towerNoDmgSince >= 3 * 60000);
+            const bossAlmostDead = hpPct >= 0 && hpPct < 20 && (now - (state.towerNoDmgSince || 0) < 90000);
+            const stuckByTime = state.towerStuckSince > 0 && (now - state.towerStuckSince >= maxFloorMin * 60000) && !bossAlmostDead;
+            if (stuckByDeaths || stuckByNoDmg || stuckByTime) {
+              const cdMin = Math.max(2, Math.min(180, Number(ap.towerStuckCooldownMin) || 10));
+              state.towerStuckUntil = now + cdMin * 60000;
+              state.towerStuckLvl = curLvlMain;
+              state.towerStuckReason = stuckByDeaths
+                ? `chết ${state.towerStuckDeaths} lần tầng ${curFl}`
+                : (stuckByNoDmg ? `3p không giảm HP tầng ${curFl}` : `${maxFloorMin}p kẹt tầng ${curFl}`);
+              state.towerStuckDeaths = 0;
+              state.towerStuckSince = 0;
+              state.towerMinEnemyHpPct = 101;
+              state.towerNoDmgSince = 0;
+              const actions = window.__VLM_GAME_ACTIONS__;
+              if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+              else await withStealth(() => switchMode('farm'));
+              setAction(`Rút khỏi Tháp (${state.towerStuckReason}) · nghỉ ${cdMin}p`);
+              return;
+            }
+          }
           const rangeType = resolveCombatRange();
+          const flTag = towerDailyLimit > 0 ? ` · ${towerTodayCount}/${towerDailyLimit}t` : '';
           setAction(
-            rangeType === 'OFF'
+            (rangeType === 'OFF'
               ? 'Đang Leo Tháp (Tắt né)'
               : rangeType === 'CORNER'
                 ? 'Đang Leo Tháp (Ôm góc)'
-                : `Đang Leo Tháp (Né vòng: ${rangeType})`
+                : `Đang Leo Tháp (Né vòng: ${rangeType})`) + flTag
           );
         }
       } else {
+        if (ap.afterDailyMode === 'tower' && (inTowerCooldown || reachedTowerDailyLimit)) {
+          if (live?.inTower) {
+            const actions = window.__VLM_GAME_ACTIONS__;
+            if (actions && typeof actions.exitTowerForWb === 'function') actions.exitTowerForWb();
+            else if (now - state.lastModeSwitchAt > 5000 && !overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('farm'));
+            }
+            setAction(reachedTowerDailyLimit
+              ? `Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp · chuyển Luyện công...`
+              : `Rút khỏi Tháp (nghỉ ${towerCdRemMin}p)...`);
+            return;
+          }
+          if (!reachedTowerDailyLimit && ap.doAssassinBoat !== false && live?.lb > 0 && live?.lbOk && !live?.dead) {
+            if (currentMode !== 'quest' && now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
+              state.lastModeSwitchAt = now;
+              await withStealth(() => switchMode('quest'));
+            }
+            setAction(`Nghỉ kẹt Tháp (${towerCdRemMin}p) · xả Sát Thủ (LB:${live.lb})`);
+            return;
+          }
+        }
+        const towerSuffix = reachedTowerDailyLimit
+          ? ` · Đủ ${towerTodayCount}/${towerDailyLimit}t Tháp`
+          : ((ap.afterDailyMode === 'tower' && inTowerCooldown) ? ` · Nghỉ Tháp ${towerCdRemMin}p` : '');
         if (currentMode !== 'farm') {
           if (now - state.lastModeSwitchAt > 6000 && !overlayBusy) {
             state.lastModeSwitchAt = now;
@@ -2102,7 +2221,7 @@
           if (isAutoLevel && live.zone === wantZone && (Number(live.alt) || 0) === 0) {
             state.autoLevelFallback = null;
           }
-          setAction(`Đang Luyện công (${mapLabel})`);
+          setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
         } else if (now - state.lastMapCheckAt > checkIntervalMs) {
           state.lastMapCheckAt = now;
           const actions = window.__VLM_GAME_ACTIONS__;
@@ -2116,7 +2235,7 @@
                 setAction(`Luyện công (${res.name || `Map ${res.zone}:0`} — thay cho ${resolvedMap?.name || `Map ${wantZone}:0`})`);
               } else {
                 state.autoLevelFallback = null;
-                setAction(`Đang Luyện công (${mapLabel})`);
+                setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
               }
             }
           }
@@ -2124,7 +2243,7 @@
             await withStealth(() => selectFarmMap(wantZone, wantAlt));
           }
         } else {
-          setAction(`Đang Luyện công (${mapLabel})`);
+          setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
         }
       }
     } catch (err) {

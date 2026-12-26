@@ -141,7 +141,7 @@
     return {
       enabled: false,
       stealthMode: true,
-      autoCloseIdleSec: 12,
+      autoCloseIdleSec: 0,    // Tự đóng cửa sổ chức năng sau khi rảnh (giây, 0 = không tắt)
       doDailyGifts: true,     // Điểm danh + Mốc cấp + Mở rương Phúc Duyên
       doQuestHelper: true,    // Dã Tẩu / Sát Thủ
       doDungeon: true,        // Phó bản (dg)
@@ -152,6 +152,10 @@
       farmAlt: 0,
       mainSkillName: '',      // Chọn skill 90/150 để nhận diện MELEE / RANGED
       towerKiteMode: 'auto',  // 'auto' | 'melee' | 'ranged' | 'corner' | 'off'
+      towerDailyLimit: 0,     // Giới hạn tầng Leo Tháp / ngày (0 = không giới hạn)
+      towerAfterLimitMode: 'farm', // 'farm' | 'keep'
+      towerAntiStuck: false,  // Chống kẹt Tháp (rút ra nghỉ khi chết 3 lần / 3p không giảm HP)
+      towerStuckCooldownMin: 10, // Số phút nghỉ ngoài Tháp trước khi quay lại
       autoSellTown: false,    // Tự bấm #bSellTown khi hành trang gần đầy
       autoRide: false,        // Tự lên/xuống ngựa khi cần
       ensureAutoCombat: true, // Đảm bảo #ctrlBtn luôn ở trạng thái Auto
