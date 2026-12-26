@@ -183,7 +183,9 @@
       buyQtyLdt: 1,              // Số lượng mua Lệnh Bài Dã Tẩu/ngày (0 = tối đa máy chủ, 1..100)
       autoBuyKnbQty: 0,          // Tự đổi KNB/ngày bằng Bạc (100k/KNB, 0 = tắt)
       doWorldBossHk: true,       // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 22h)
-      sellSharedGoldSets: []     // Danh sách ID bộ Hoàng Kim chung cần tự bán
+      sellSharedGoldSets: [],    // Danh sách ID bộ Hoàng Kim chung cần tự bán
+      autoExchangeGoldSets: true, // Tự gom & đổi đủ bộ tại Hoàng Kim Thu Hồi Sứ lấy KNB qua Thư
+      exchangeGoldSets: ['kim_phong', 'thien_hoang', 'dinh_quoc'] // Mặc định giữ & đổi 3 bộ thường
     };
   }
 
@@ -196,6 +198,14 @@
     { id: 'an_bang', label: 'An Bang', grps: [34] },
     { id: 'dong_sat', label: 'Động Sát', grps: [30] },
     { id: 'hong_anh', label: 'Hồng Ảnh', grps: [40] }
+  ];
+
+  const EXCHANGE_GOLD_SETS = [
+    { id: 'kim_phong', key: 'kimphong', label: 'Kim Phong (20K)', grp: 36, kim: 20, defaultOn: true },
+    { id: 'thien_hoang', key: 'thienhoang', label: 'Thiên Hoàng (30K)', grp: 35, kim: 30, defaultOn: true },
+    { id: 'dinh_quoc', key: 'dinhquoc', label: 'Định Quốc (30K)', grp: 33, kim: 30, defaultOn: true },
+    { id: 'dong_sat', key: 'dongsat', label: 'Động Sát (35K)', grp: 30, kim: 35, defaultOn: false },
+    { id: 'an_bang', key: 'anbang', label: 'An Bang (50K)', grp: 34, kim: 50, defaultOn: false }
   ];
 
   function createDefaultTab(index) {
@@ -222,6 +232,7 @@
     SKILLS_90,
     ALL_ATTACK_SKILLS,
     SHARED_GOLD_SETS,
+    EXCHANGE_GOLD_SETS,
     resolveTrainingMapForLevel,
     createDefaultAutopilotConfig,
     createDefaultTab

@@ -64,7 +64,9 @@
         buyQtyLdt: 1,
         autoBuyKnbQty: 0,
         doWorldBossHk: true,
-        sellSharedGoldSets: []
+        sellSharedGoldSets: [],
+        autoExchangeGoldSets: true,
+        exchangeGoldSets: ['kim_phong', 'thien_hoang', 'dinh_quoc']
       }
     },
     // Trạng thái nội bộ
@@ -103,6 +105,7 @@
     dtTaskSince: 0,
     lastDtFinishAt: 0,
     lastDtGoldSubmitAt: 0,
+    lastGoldSetAt: 0,
     lastSellGoldSetsAt: 0,
     towerStuckUntil: 0,
     towerStuckFloor: 0,
@@ -1803,10 +1806,26 @@
         }
       }
 
-      // 0b. Tự bán trang bị Bộ Hoàng Kim chung theo danh sách người chơi chọn (quét ngầm mỗi 30s)
+      // 0b. Đồng bộ bảo vệ phôi 5 bộ Hoàng Kim Thu Hồi Sứ + tự đổi đủ bộ lấy KNB + tự bán món trùng dư/bộ không đổi (30s/lần)
+      const actionsGoldSell = window.__VLM_GAME_ACTIONS__;
+      const keepGoldSetIds = (ap.autoExchangeGoldSets !== false && Array.isArray(ap.exchangeGoldSets))
+        ? ap.exchangeGoldSets
+        : [];
+      if (actionsGoldSell && typeof actionsGoldSell.setGoldSetProtectKeys === 'function') {
+        try { actionsGoldSell.setGoldSetProtectKeys(keepGoldSetIds); } catch (_) {}
+      }
+      if (keepGoldSetIds.length > 0 &&
+          !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastGoldSetAt || 0) >= 30000 &&
+          actionsGoldSell && typeof actionsGoldSell.exchangeGoldSets === 'function') {
+        state.lastGoldSetAt = now;
+        const exRes = await runWithTxLock(() => actionsGoldSell.exchangeGoldSets(keepGoldSetIds).catch(() => null), 5000);
+        if (exRes && exRes.exchanged > 0) {
+          setAction(`Đổi ${exRes.exchanged} bộ HKC (${(exRes.sets || []).join(', ')}) → +${exRes.kim} KNB`);
+          return;
+        }
+      }
       if (Array.isArray(ap.sellSharedGoldSets) && ap.sellSharedGoldSets.length > 0 &&
           !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastSellGoldSetsAt || 0) >= 30000) {
-        const actionsGoldSell = window.__VLM_GAME_ACTIONS__;
         if (actionsGoldSell && typeof actionsGoldSell.sellSharedGoldByGroups === 'function') {
           const fallbackMap = {
             kim_phong: [36], dinh_quoc: [32, 33], thien_hoang: [35], nhu_tinh: [38],
@@ -1821,7 +1840,7 @@
           }
           if (grps.length > 0) {
             state.lastSellGoldSetsAt = now;
-            const gsRes = await runWithTxLock(() => actionsGoldSell.sellSharedGoldByGroups(grps).catch(() => null), 3000);
+            const gsRes = await runWithTxLock(() => actionsGoldSell.sellSharedGoldByGroups(grps, keepGoldSetIds).catch(() => null), 4000);
             if (gsRes && gsRes.sold > 0) {
               setAction(`Tự bán ${gsRes.sold} món Bộ HK chung (+${gsRes.gold} lượng)`);
               return;
@@ -2126,7 +2145,7 @@
       const reachedTowerDailyLimit = Boolean(
         ap.afterDailyMode === 'tower' &&
         towerDailyLimit > 0 &&
-        towerTodayCount >= towerDailyLimit &&
+        (towerTodayCount >= towerDailyLimit || live?.towerDailyCapped === true) &&
         ap.towerAfterLimitMode !== 'keep'
       );
 

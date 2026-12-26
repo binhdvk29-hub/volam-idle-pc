@@ -1176,6 +1176,12 @@
     document.querySelectorAll('.ap-sell-gold-set').forEach((el) => {
       el.checked = selGoldSets.has(el.value);
     });
+    const exOnEl = document.getElementById('apAutoExchangeGoldSets');
+    if (exOnEl) exOnEl.checked = ap.autoExchangeGoldSets !== false;
+    const selExGoldSets = new Set(Array.isArray(ap.exchangeGoldSets) ? ap.exchangeGoldSets : ['kim_phong', 'thien_hoang', 'dinh_quoc']);
+    document.querySelectorAll('.ap-exchange-gold-set').forEach((el) => {
+      el.checked = selExGoldSets.has(el.value);
+    });
   }
 
   function collectAutoForm() {
@@ -1235,7 +1241,9 @@
       autoBuyLdt: apAutoBuyLdt.checked,
       buyQtyLdt: clampLdtQty(apBuyQtyLdt, 1),
       autoBuyKnbQty: Math.min(1000, Math.max(0, Math.floor(Number(apBuyKnbQty.value) || 0))),
-      sellSharedGoldSets: Array.from(document.querySelectorAll('.ap-sell-gold-set:checked')).map((el) => el.value)
+      sellSharedGoldSets: Array.from(document.querySelectorAll('.ap-sell-gold-set:checked')).map((el) => el.value),
+      autoExchangeGoldSets: document.getElementById('apAutoExchangeGoldSets') ? Boolean(document.getElementById('apAutoExchangeGoldSets').checked) : true,
+      exchangeGoldSets: Array.from(document.querySelectorAll('.ap-exchange-gold-set:checked')).map((el) => el.value)
     };
   }
 

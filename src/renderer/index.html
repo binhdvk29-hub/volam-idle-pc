@@ -286,6 +286,15 @@
           <label>Tự đổi KNB mỗi ngày từ Bạc (100.000 lượng / KNB, 0 = tắt)</label>
           <input type="number" id="apBuyKnbQty" min="0" max="1000" value="0" />
         </div>
+        <div class="section-title">Hoàng Kim Thu Hồi Sứ (Đổi bộ HKC lấy KNB qua Thư)</div>
+        <label class="chk"><input type="checkbox" id="apAutoExchangeGoldSets" checked /> Tự gom &amp; đổi đủ bộ (10 bộ/ngày; đủ 10/10 vẫn giữ 1 bộ phôi cho hôm sau)</label>
+        <div class="checkbox-grid" id="apExchangeGoldSetsGrid">
+          <label class="chk"><input type="checkbox" class="ap-exchange-gold-set" value="kim_phong" checked /> Kim Phong (20K)</label>
+          <label class="chk"><input type="checkbox" class="ap-exchange-gold-set" value="thien_hoang" checked /> Thiên Hoàng (30K)</label>
+          <label class="chk"><input type="checkbox" class="ap-exchange-gold-set" value="dinh_quoc" checked /> Định Quốc (30K)</label>
+          <label class="chk"><input type="checkbox" class="ap-exchange-gold-set" value="dong_sat" /> Động Sát (35K)</label>
+          <label class="chk"><input type="checkbox" class="ap-exchange-gold-set" value="an_bang" /> An Bang (50K)</label>
+        </div>
         <div class="section-title">Tự bán trang bị Bộ Hoàng Kim chung</div>
         <div class="checkbox-grid" id="apSellGoldSetsGrid">
           <label class="chk"><input type="checkbox" class="ap-sell-gold-set" value="kim_phong" /> Kim Phong</label>
@@ -298,7 +307,7 @@
           <label class="chk"><input type="checkbox" class="ap-sell-gold-set" value="hong_anh" /> Hồng Ảnh</label>
         </div>
         <div class="buff-cfg-hint">
-          Chỉ bán đồ chưa khóa trong Hành trang thuộc bộ đã chọn. Không bán đồ đang mặc, đồ khóa, HK Môn Phái, Bạch Kim hay đồ trong Kho.
+          Chỉ bán đồ chưa khóa, +0 trong Hành trang. Luôn giữ lại 1 bản hợp lệ mỗi món của các bộ đang bật đổi Kim (chỉ bán món trùng dư &amp; bộ không đổi). Không bán đồ đang mặc, đồ khóa, HK Môn Phái, Bạch Kim hay đồ trong Kho.
         </div>
         <div class="buff-cfg-hint">
           Phần thưởng chạy ngầm 30 phút/lần (tôn trọng giới hạn 20 Hồng Bao + 20 Đại Hồng Bao/ngày/tài khoản). Phó bản hiện dùng chế độ Phó Bản của game: tự đi lần lượt đến hết lượt rồi quay lại Luyện công.
