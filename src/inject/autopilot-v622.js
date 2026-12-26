@@ -2093,22 +2093,35 @@
       const inTowerCooldown = Boolean(ap.towerAntiStuck && state.towerStuckUntil > now);
       const towerCdRemMin = inTowerCooldown ? Math.max(1, Math.ceil((state.towerStuckUntil - now) / 60000)) : 0;
 
-      const curBestFl = Math.max(Number(live?.towerBest) || 0, Number(live?.towerCurFloor) || 0);
+      const liveTowerBest = Math.max(0, Math.floor(Number(live?.towerBest) || 0));
+      const liveReadyForTd = Boolean(live && (Number(live.lvl) > 0 || live.characterId));
       const vnDayKey = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
       const tdKey = 'vlm_tower_daily_v1_' + String(live?.characterId || 'default');
-      let td = { date: vnDayKey, startFloor: curBestFl };
+      let td = null;
       try {
         const rawTd = localStorage.getItem(tdKey);
         if (rawTd) {
           const parsedTd = JSON.parse(rawTd);
-          if (parsedTd && parsedTd.date === vnDayKey && Number(parsedTd.startFloor) > 0) td = parsedTd;
+          if (parsedTd && parsedTd.date === vnDayKey && typeof parsedTd.startFloor === 'number' && parsedTd.startFloor >= 0) {
+            td = {
+              date: vnDayKey,
+              startFloor: Math.floor(parsedTd.startFloor),
+              maxBest: Math.max(Math.floor(parsedTd.startFloor), Math.floor(Number(parsedTd.maxBest) || 0))
+            };
+          }
         }
       } catch (_) {}
-      if (curBestFl > 0 && (!td.startFloor || td.startFloor <= 0 || curBestFl < td.startFloor)) {
-        td.startFloor = curBestFl;
+      if (!td && liveReadyForTd) {
+        td = { date: vnDayKey, startFloor: liveTowerBest, maxBest: liveTowerBest };
       }
-      try { localStorage.setItem(tdKey, JSON.stringify(td)); } catch (_) {}
-      const towerTodayCount = (curBestFl > 0 && td.startFloor > 0) ? Math.max(0, curBestFl - td.startFloor) : 0;
+      if (td && liveTowerBest > td.maxBest) {
+        td.maxBest = liveTowerBest;
+      }
+      if (td) {
+        try { localStorage.setItem(tdKey, JSON.stringify(td)); } catch (_) {}
+      }
+      const effectiveBest = td ? Math.max(liveTowerBest, td.maxBest) : liveTowerBest;
+      const towerTodayCount = (td && effectiveBest >= td.startFloor) ? (effectiveBest - td.startFloor) : 0;
       const towerDailyLimit = Math.max(0, Math.floor(Number(ap.towerDailyLimit) || 0));
       const reachedTowerDailyLimit = Boolean(
         ap.afterDailyMode === 'tower' &&
