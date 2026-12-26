@@ -182,9 +182,21 @@
       autoBuyLdt: false,         // Hết Lệnh Bài Dã Tẩu mới tự mua ở KTC
       buyQtyLdt: 1,              // Số lượng mua Lệnh Bài Dã Tẩu/ngày (0 = tối đa máy chủ, 1..100)
       autoBuyKnbQty: 0,          // Tự đổi KNB/ngày bằng Bạc (100k/KNB, 0 = tắt)
-      doWorldBossHk: true        // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 22h)
+      doWorldBossHk: true,       // Ưu tiên Boss Hoàng Kim Thế Giới (12h & 22h)
+      sellSharedGoldSets: []     // Danh sách ID bộ Hoàng Kim chung cần tự bán
     };
   }
+
+  const SHARED_GOLD_SETS = [
+    { id: 'kim_phong', label: 'Kim Phong', grps: [36] },
+    { id: 'dinh_quoc', label: 'Định Quốc', grps: [32, 33] },
+    { id: 'thien_hoang', label: 'Thiên Hoàng', grps: [35] },
+    { id: 'nhu_tinh', label: 'Nhu Tình', grps: [38] },
+    { id: 'hiep_cot', label: 'Hiệp Cốt', grps: [37] },
+    { id: 'an_bang', label: 'An Bang', grps: [34] },
+    { id: 'dong_sat', label: 'Động Sát', grps: [30] },
+    { id: 'hong_anh', label: 'Hồng Ảnh', grps: [40] }
+  ];
 
   function createDefaultTab(index) {
     return {
@@ -209,6 +221,7 @@
     SKILLS_150,
     SKILLS_90,
     ALL_ATTACK_SKILLS,
+    SHARED_GOLD_SETS,
     resolveTrainingMapForLevel,
     createDefaultAutopilotConfig,
     createDefaultTab

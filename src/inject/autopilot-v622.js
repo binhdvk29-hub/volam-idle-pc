@@ -63,7 +63,8 @@
         autoBuyLdt: false,
         buyQtyLdt: 1,
         autoBuyKnbQty: 0,
-        doWorldBossHk: true
+        doWorldBossHk: true,
+        sellSharedGoldSets: []
       }
     },
     // Trạng thái nội bộ
@@ -102,6 +103,7 @@
     dtTaskSince: 0,
     lastDtFinishAt: 0,
     lastDtGoldSubmitAt: 0,
+    lastSellGoldSetsAt: 0,
     towerStuckUntil: 0,
     towerStuckFloor: 0,
     towerStuckSince: 0,
@@ -1798,6 +1800,33 @@
           resetAntiLagTracker();
           setAction('Đang săn Boss Hoàng Kim Thế Giới');
           return;
+        }
+      }
+
+      // 0b. Tự bán trang bị Bộ Hoàng Kim chung theo danh sách người chơi chọn (quét ngầm mỗi 30s)
+      if (Array.isArray(ap.sellSharedGoldSets) && ap.sellSharedGoldSets.length > 0 &&
+          !isInCombatInstance(live) && !isGameTxBusy() && now - (state.lastSellGoldSetsAt || 0) >= 30000) {
+        const actionsGoldSell = window.__VLM_GAME_ACTIONS__;
+        if (actionsGoldSell && typeof actionsGoldSell.sellSharedGoldByGroups === 'function') {
+          const fallbackMap = {
+            kim_phong: [36], dinh_quoc: [32, 33], thien_hoang: [35], nhu_tinh: [38],
+            hiep_cot: [37], an_bang: [34], dong_sat: [30], hong_anh: [40]
+          };
+          const grps = [];
+          const catalog = window.VLM_GAME_DATA?.SHARED_GOLD_SETS;
+          for (const sid of ap.sellSharedGoldSets) {
+            const found = Array.isArray(catalog) ? catalog.find((x) => x.id === sid) : null;
+            const list = found ? found.grps : fallbackMap[sid];
+            if (Array.isArray(list)) for (const g of list) grps.push(g);
+          }
+          if (grps.length > 0) {
+            state.lastSellGoldSetsAt = now;
+            const gsRes = await runWithTxLock(() => actionsGoldSell.sellSharedGoldByGroups(grps).catch(() => null), 3000);
+            if (gsRes && gsRes.sold > 0) {
+              setAction(`Tự bán ${gsRes.sold} món Bộ HK chung (+${gsRes.gold} lượng)`);
+              return;
+            }
+          }
         }
       }
 

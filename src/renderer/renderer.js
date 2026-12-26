@@ -1172,6 +1172,10 @@
     const savedBuyLdt = Number(ap.buyQtyLdt);
     apBuyQtyLdt.value = String(Number.isFinite(savedBuyLdt) && ap.buyQtyLdt !== undefined && ap.buyQtyLdt !== '' ? Math.min(100, Math.max(0, Math.floor(savedBuyLdt))) : 1);
     apBuyKnbQty.value = String(Math.min(1000, Math.max(0, Number(ap.autoBuyKnbQty) || 0)));
+    const selGoldSets = new Set(Array.isArray(ap.sellSharedGoldSets) ? ap.sellSharedGoldSets : []);
+    document.querySelectorAll('.ap-sell-gold-set').forEach((el) => {
+      el.checked = selGoldSets.has(el.value);
+    });
   }
 
   function collectAutoForm() {
@@ -1230,7 +1234,8 @@
       useQtyLdt: clampLdtQty(apUseQtyLdt, 0),
       autoBuyLdt: apAutoBuyLdt.checked,
       buyQtyLdt: clampLdtQty(apBuyQtyLdt, 1),
-      autoBuyKnbQty: Math.min(1000, Math.max(0, Math.floor(Number(apBuyKnbQty.value) || 0)))
+      autoBuyKnbQty: Math.min(1000, Math.max(0, Math.floor(Number(apBuyKnbQty.value) || 0))),
+      sellSharedGoldSets: Array.from(document.querySelectorAll('.ap-sell-gold-set:checked')).map((el) => el.value)
     };
   }
 

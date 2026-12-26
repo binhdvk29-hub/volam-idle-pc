@@ -909,6 +909,46 @@ window.__VLM_GAME_STATE__ = {
 };
 
 window.__VLM_GAME_ACTIONS__ = {
+  sellSharedGoldByGroups: async function (grpList) {
+    if (typeof o === "undefined" || !o || !o.fac || !Array.isArray(o.inv)) {
+      return { ok: false, reason: "no_char", sold: 0, gold: 0 };
+    }
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && window.localGameStorage.frozen)) {
+      return { ok: false, reason: "tx_busy", sold: 0, gold: 0 };
+    }
+    const grpSet = new Set(
+      (Array.isArray(grpList) ? grpList : [])
+        .map(function (g) { return Number(g) | 0; })
+        .filter(function (g) { return g > 0; })
+    );
+    if (!grpSet.size) return { ok: true, sold: 0, gold: 0 };
+    const candidates = o.inv.filter(function (item) {
+      if (!item || !item.set || item.set.kind !== "gold") return false;
+      if (item.lock) return false;
+      if (typeof lootAlwaysProtected === "function" && lootAlwaysProtected(item)) return false;
+      if (typeof mA === "function" && mA(item)) return false;
+      const isCommon = typeof autoLootCommonGold === "function"
+        ? autoLootCommonGold(item)
+        : !(Array.isArray(item.req) && item.req.some(function (r) { return r && r[0] === 39; }));
+      if (!isCommon) return false;
+      return grpSet.has(Number(item.set.grp));
+    });
+    if (!candidates.length) return { ok: true, sold: 0, gold: 0 };
+    if (typeof localEquipmentAuthority === "function" && localEquipmentAuthority() &&
+        typeof localEquipmentRun === "function" && typeof localEquipmentSell === "function") {
+      try {
+        const res = await localEquipmentRun("sell-shared-gold", function () {
+          return localEquipmentSell(candidates);
+        });
+        return { ok: true, sold: Number(res && res.n) || 0, gold: Number(res && res.gold) || 0 };
+      } catch (err) {
+        return { ok: false, reason: String(err && err.message ? err.message : err), sold: 0, gold: 0 };
+      }
+    }
+    return { ok: false, reason: "no_sell_api", sold: 0, gold: 0 };
+  },
   exitTowerForWb: function () {
     if (typeof o === "undefined" || !o || !o.fac) {
       return { ok: false, reason: "no_char" };
