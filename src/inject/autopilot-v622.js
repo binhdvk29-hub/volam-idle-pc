@@ -28,7 +28,7 @@
         doDungeon: true,
         doWeeklyBoss: true,
         afterDailyMode: 'farm',
-        farmAutoByLevel: false,
+        farmAutoByLevel: true,
         farmZone: 0,
         farmAlt: 0,
         mainSkillName: '',
@@ -108,6 +108,7 @@
     worldBossPrevMode: null,
     worldBossActiveEventId: '',
     worldBossDoneEventId: '',
+    startupRecoveryDone: false,
     lastWbJoinTryAt: 0,
     rewardsBusy: false,
     rewardsNextAt: 0,
@@ -1794,6 +1795,53 @@
     }
   }
 
+  function isBossHkBusyNow(live) {
+    try {
+      const wbLoc = (window.__VLM_WORLD_BOSS__ && typeof window.__VLM_WORLD_BOSS__.getLocalState === 'function')
+        ? window.__VLM_WORLD_BOSS__.getLocalState()
+        : null;
+      return Boolean(
+        (live && live.inWorldBossArena) ||
+        state.worldBossActiveEventId ||
+        (wbLoc && wbLoc.inArena) ||
+        (state.adHocWorldBoss && state.adHocWorldBoss.live) ||
+        document.querySelector('.world-boss-native-hud')
+      );
+    } catch (_) {
+      return Boolean(state.worldBossActiveEventId || (live && live.inWorldBossArena));
+    }
+  }
+
+  function getWbPersistKey(save) {
+    const cid = String((save && (save.characterId || save.name)) || window.localGameAuth?.user?.id || 'default');
+    return 'vlm_wb_active_state:' + cid;
+  }
+
+  function readWbPersist(save) {
+    try {
+      const raw = sessionStorage.getItem(getWbPersistKey(save));
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || (Date.now() - (Number(obj.ts) || 0)) > 40 * 60000) {
+        sessionStorage.removeItem(getWbPersistKey(save));
+        return null;
+      }
+      return obj;
+    } catch (_) { return null; }
+  }
+
+  function writeWbPersist(save, patch) {
+    try {
+      const key = getWbPersistKey(save);
+      if (!patch) { sessionStorage.removeItem(key); return; }
+      sessionStorage.setItem(key, JSON.stringify({
+        eventId: String(patch.eventId || ''),
+        adHoc: patch.adHoc || null,
+        ts: Date.now()
+      }));
+    } catch (_) {}
+  }
+
   async function runAutoPilotTick() {
     if (state.busy) return;
     if (!state.config.autopilot.enabled) return;
@@ -1809,11 +1857,206 @@
       const ap = state.config.autopilot;
       const saveWrap = readSaveState();
       const save = saveWrap?.save || {};
-      const live = readLiveGameState(save);
-      const currentMode = live?.mode || save.mode || 'farm';
-      const dtLimit = Number(live?.dtLimit) || 140;
+      let live = readLiveGameState(save);
+      if (live && (live.inVa || live.inVuotAi || live.vaPreparing)) {
+        state.startupRecoveryDone = true;
+        if (state.townTrip) state.townTrip = null;
+        setAction(live.vaStage > 0 ? `Vượt Ải ${live.vaStage}/29` : 'Đang Vượt Ải');
+        return;
+      }
       const now = Date.now();
       const overlayBusy = isUserBusyWithOverlay();
+
+      if (!state.startupRecoveryDone) {
+        const persistedWb = readWbPersist(save);
+        if (persistedWb) {
+          if (persistedWb.eventId && !state.worldBossActiveEventId) state.worldBossActiveEventId = persistedWb.eventId;
+          if (persistedWb.adHoc && !state.adHocWorldBoss) state.adHocWorldBoss = persistedWb.adHoc;
+        }
+        const vaProbe = (typeof vuotAi !== 'undefined' && vuotAi && typeof vuotAi.refresh === 'function')
+          ? vuotAi.refresh().catch(() => null)
+          : Promise.resolve(null);
+        const wbProbe = (ap.doWorldBossHk !== false && window.__VLM_WORLD_BOSS__ && typeof window.__VLM_WORLD_BOSS__.getStatus === 'function')
+          ? window.__VLM_WORLD_BOSS__.getStatus().catch(() => null)
+          : Promise.resolve(null);
+        const [, wbInit] = await Promise.race([
+          Promise.all([vaProbe, wbProbe]),
+          sleep(4000).then(() => [null, null])
+        ]);
+        state.startupRecoveryDone = true;
+        live = readLiveGameState(readSaveState()?.save || save);
+        const vaRoomNow = (typeof vuotAi !== 'undefined' && vuotAi && typeof vuotAi.room === 'function') ? vuotAi.room() : null;
+        if (vaRoomNow && vaRoomNow.solo !== true && (vaRoomNow.phase === 'active' || vaRoomNow.phase === 'lobby')) {
+          try {
+            if (typeof l !== 'undefined' && l) {
+              if (l.tower && typeof Cs === 'function') Cs(false);
+              if (l.dg && typeof Qt === 'function') Qt();
+              if (l.sat && typeof localEquipmentSourceCommand === 'function') void localEquipmentSourceCommand('activity-leave');
+            }
+            if (typeof vuotAi !== 'undefined' && vuotAi && typeof vuotAi.refresh === 'function') await vuotAi.refresh().catch(() => null);
+          } catch (_) {}
+          setAction(vaRoomNow.phase === 'active' ? `Khôi phục Vượt Ải ${vaRoomNow.stage || ''}/29` : 'Khôi phục phòng chờ Vượt Ải');
+          return;
+        }
+        if (live && (live.inVa || live.inVuotAi || live.vaPreparing)) {
+          if (state.townTrip) state.townTrip = null;
+          setAction('Đang Vượt Ải');
+          return;
+        }
+        if (wbInit && wbInit.ok && wbInit.enabled && wbInit.live) {
+          state.worldBossActiveEventId = wbInit.eventId || state.worldBossActiveEventId || 'active';
+          if (wbInit.startsAt > 0) {
+            const offInit = Date.now() - (wbInit.serverNow || Date.now());
+            state.adHocWorldBoss = { startsAt: wbInit.startsAt + offInit, endsAt: (wbInit.endsAt || (wbInit.startsAt + 35 * 60000)) + offInit, live: true };
+          }
+          writeWbPersist(save, { eventId: state.worldBossActiveEventId, adHoc: state.adHocWorldBoss });
+        }
+      }
+
+      const currentMode = live?.mode || save.mode || 'farm';
+      const dtLimit = Number(live?.dtLimit) || 140;
+
+      // 0a. Ưu tiên #2: Boss Hoàng Kim Thế Giới (12:00 & 22:00 GMT+7 + lịch động máy chủ)
+      state.inBoat = Boolean(live?.inBoat);
+      const wbBridge = window.__VLM_WORLD_BOSS__;
+      const wbLoc = wbBridge && typeof wbBridge.getLocalState === 'function'
+        ? wbBridge.getLocalState()
+        : { inArena: Boolean(document.querySelector('.world-boss-native-hud')), hudEnded: false, inTown: Boolean(live?.town) };
+      if (ap.doWorldBossHk === false) {
+        if (wbLoc.inArena) {
+          resetAntiLagTracker();
+          setAction('Đang săn Boss Hoàng Kim Thế Giới');
+          return;
+        }
+      } else if (wbBridge && typeof wbBridge.getStatus === 'function') {
+        const vnNow = new Date(now + 7 * 3600000);
+        const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
+        const wbNoticeEl = document.getElementById('worldBossNotice');
+        const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && (wbNoticeEl.textContent || '').trim().length > 0);
+        const adHoc = state.adHocWorldBoss;
+        if (adHoc && adHoc.endsAt && now > adHoc.endsAt + 120000) {
+          state.adHocWorldBoss = null;
+        }
+        const curAdHoc = state.adHocWorldBoss;
+        const inSchedWin = Boolean(curAdHoc && now >= curAdHoc.startsAt - 60000 && now <= curAdHoc.endsAt + 120000);
+        const inWbHkWin = (vnMins >= 11 * 60 + 59 && vnMins <= 12 * 60 + 32) ||
+                          (vnMins >= 21 * 60 + 59 && vnMins <= 22 * 60 + 32);
+        const inActiveBoss = Boolean(wbLoc.inArena || state.worldBossActiveEventId);
+        const nearStart = Boolean(curAdHoc && Math.abs(now - curAdHoc.startsAt) <= 60000);
+
+        let shouldPollWb = false;
+        if (inActiveBoss) {
+          shouldPollWb = wbLoc.hudEnded || now >= state.worldBossNextAt;
+        } else if (inWbHkWin || inSchedWin) {
+          shouldPollWb = now >= state.worldBossNextAt;
+        } else if (hasWbNotice || now >= state.worldBossSchedNextAt) {
+          shouldPollWb = true;
+          state.worldBossSchedNextAt = now + (hasWbNotice ? 60000 : 300000);
+        }
+
+        const wbPrevKey = 'vlm_wb_prev_mode:' + String(save?.characterId || save?.name || 'default');
+        const readWbPrev = () => {
+          try { return sessionStorage.getItem(wbPrevKey) || ''; } catch (_) { return ''; }
+        };
+        const writeWbPrev = (m) => {
+          try {
+            if (m) sessionStorage.setItem(wbPrevKey, String(m));
+            else sessionStorage.removeItem(wbPrevKey);
+          } catch (_) {}
+        };
+        if (inActiveBoss && !state.worldBossPrevMode) {
+          const savedPrev = readWbPrev();
+          if (savedPrev && ['farm', 'tower', 'quest'].includes(savedPrev)) {
+            state.worldBossPrevMode = savedPrev;
+          }
+        }
+        if (inActiveBoss && (currentMode === 'tower' || live?.mode === 'tower') && typeof wbBridge.disarmTowerMode === 'function') {
+          wbBridge.disarmTowerMode();
+        }
+        if (shouldPollWb) {
+          state.worldBossNextAt = now + (inActiveBoss ? 3000 : (nearStart ? 5000 : 15000));
+          const wbSt = await wbBridge.getStatus().catch(() => null);
+          if (wbSt && wbSt.ok) {
+            if (wbSt.startsAt && wbSt.endsAt) {
+              const offset = now - (Number(wbSt.serverNow) || now);
+              state.adHocWorldBoss = { startsAt: wbSt.startsAt + offset, endsAt: wbSt.endsAt + offset, live: Boolean(wbSt.live) };
+            }
+            const evId = wbSt.eventId || '';
+            const alreadyDone = Boolean(evId && evId === state.worldBossDoneEventId);
+            if (wbSt.enabled && wbSt.live && !alreadyDone) {
+              if (!state.worldBossPrevMode && ['farm', 'tower', 'quest'].includes(currentMode)) {
+                state.worldBossPrevMode = currentMode;
+                writeWbPrev(currentMode);
+              }
+              if ((currentMode === 'tower' || live?.mode === 'tower') && typeof wbBridge.disarmTowerMode === 'function') {
+                wbBridge.disarmTowerMode();
+              }
+              state.worldBossActiveEventId = evId || state.worldBossActiveEventId || 'active';
+              writeWbPersist(save, { eventId: state.worldBossActiveEventId, adHoc: state.adHocWorldBoss });
+              resetAntiLagTracker();
+              if ((!wbSt.participating || !wbSt.inArena) && !overlayBusy &&
+                  (now - (state.lastWbJoinTryAt || 0) >= 5000) && typeof wbBridge.openAndJoin === 'function') {
+                state.lastWbJoinTryAt = now;
+                await withStealth(() => wbBridge.openAndJoin());
+              }
+              state.worldBossNextAt = now + 3000;
+              setAction('Đang săn Boss Hoàng Kim Thế Giới');
+              return;
+            }
+            if ((!wbSt.live || wbSt.dead || wbLoc.hudEnded) &&
+                (inActiveBoss || state.worldBossPrevMode || wbSt.inArena)) {
+              if (evId) state.worldBossDoneEventId = evId;
+              else if (state.worldBossActiveEventId && state.worldBossActiveEventId !== 'active') {
+                state.worldBossDoneEventId = state.worldBossActiveEventId;
+              }
+              state.worldBossActiveEventId = '';
+              writeWbPersist(save, null);
+              if (typeof wbBridge.finishAndExitArena === 'function') {
+                await wbBridge.finishAndExitArena();
+              } else if (typeof wbBridge.closeArenaIfEnded === 'function') {
+                wbBridge.closeArenaIfEnded();
+              }
+              await sleep(250);
+              if (!live.dead && !overlayBusy) {
+                const afterLoc = wbBridge.getLocalState ? wbBridge.getLocalState() : { inTown: Boolean(wbSt.inTown || live.town) };
+                const prevM = state.worldBossPrevMode || readWbPrev();
+                state.worldBossPrevMode = null;
+                writeWbPrev('');
+                state.lastMapCheckAt = 0;
+                if (prevM && ['farm', 'tower', 'quest'].includes(prevM)) {
+                  const curTodayCnt = Number(state.towerTodayCount) || 0;
+                  const wbTdl = Math.max(0, Math.floor(Number(ap.towerDailyLimit) || 0));
+                  const wbCapTarget = Math.max(1, Math.floor(Number(live?.towerPaidLimit) || 500));
+                  const wbHonorSrvCap = Boolean(wbTdl > 0 && wbTdl <= wbCapTarget && live?.towerDailyCapped === true);
+                  const towerCapBlocked = Boolean(
+                    prevM === 'tower' && ap.towerAfterLimitMode !== 'keep' && (
+                      wbHonorSrvCap ||
+                      (wbTdl > 0 && curTodayCnt >= wbTdl) ||
+                      (ap.towerAntiStuck && state.towerStuckUntil > now)
+                    )
+                  );
+                  const targetPrev = towerCapBlocked ? 'farm' : prevM;
+                  const backBtn = document.getElementById('bBack');
+                  if (targetPrev === 'farm' && afterLoc.inTown && backBtn && isVisible(backBtn)) {
+                    safeClick(backBtn);
+                  } else if (currentMode !== targetPrev || afterLoc.inTown) {
+                    await withStealth(() => switchMode(targetPrev));
+                  }
+                  setAction(towerCapBlocked ? 'Boss HK đã hạ — đủ tháp/nghỉ tháp, về Luyện Công' : 'Boss HK đã hạ — trở lại hoạt động trước đó');
+                  state.worldBossNextAt = now + 5000;
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        if (inActiveBoss) {
+          resetAntiLagTracker();
+          setAction('Đang săn Boss Hoàng Kim Thế Giới');
+          return;
+        }
+      }
 
       state.inWeeklyBoss = Boolean(live?.inWb);
       ensureAutoCombatEnabled();
@@ -1884,146 +2127,6 @@
         }
         setAction('⏳ Đợi 8h Gieo cây — tạm khóa hoạt động, chỉ Luyện Công (Farm)');
         return;
-      }
-
-      // 0a. Boss Hoàng Kim Thế Giới (12:00 & 22:00 GMT+7 + lịch động máy chủ)
-      state.inBoat = Boolean(live?.inBoat);
-      const wbBridge = window.__VLM_WORLD_BOSS__;
-      const wbLoc = wbBridge && typeof wbBridge.getLocalState === 'function'
-        ? wbBridge.getLocalState()
-        : { inArena: Boolean(document.querySelector('.world-boss-native-hud')), hudEnded: false, inTown: Boolean(live?.town) };
-      if (ap.doWorldBossHk === false) {
-        if (wbLoc.inArena) {
-          resetAntiLagTracker();
-          setAction('Đang săn Boss Hoàng Kim Thế Giới');
-          return;
-        }
-      } else if (wbBridge && typeof wbBridge.getStatus === 'function') {
-        const vnNow = new Date(now + 7 * 3600000);
-        const vnMins = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
-        const wbNoticeEl = document.getElementById('worldBossNotice');
-        const hasWbNotice = Boolean(wbNoticeEl && isVisible(wbNoticeEl) && (wbNoticeEl.textContent || '').trim().length > 0);
-        const adHoc = state.adHocWorldBoss;
-        if (adHoc && adHoc.endsAt && now > adHoc.endsAt + 120000) {
-          state.adHocWorldBoss = null;
-        }
-        const curAdHoc = state.adHocWorldBoss;
-        const inSchedWin = Boolean(curAdHoc && now >= curAdHoc.startsAt - 60000 && now <= curAdHoc.endsAt + 120000);
-        const inWbHkWin = (vnMins >= 11 * 60 + 59 && vnMins <= 12 * 60 + 32) ||
-                          (vnMins >= 21 * 60 + 59 && vnMins <= 22 * 60 + 32);
-        const inActiveBoss = Boolean(wbLoc.inArena || state.worldBossActiveEventId);
-        const nearStart = Boolean(curAdHoc && Math.abs(now - curAdHoc.startsAt) <= 60000);
-
-        let shouldPollWb = false;
-        if (inActiveBoss) {
-          shouldPollWb = wbLoc.hudEnded || now >= state.worldBossNextAt;
-        } else if (inWbHkWin || inSchedWin) {
-          shouldPollWb = now >= state.worldBossNextAt;
-        } else if (hasWbNotice || now >= state.worldBossSchedNextAt) {
-          shouldPollWb = true;
-          state.worldBossSchedNextAt = now + (hasWbNotice ? 60000 : 300000);
-        }
-
-        const wbPrevKey = 'vlm_wb_prev_mode:' + String(save?.characterId || save?.name || 'default');
-        const readWbPrev = () => {
-          try { return sessionStorage.getItem(wbPrevKey) || ''; } catch (_) { return ''; }
-        };
-        const writeWbPrev = (m) => {
-          try {
-            if (m) sessionStorage.setItem(wbPrevKey, String(m));
-            else sessionStorage.removeItem(wbPrevKey);
-          } catch (_) {}
-        };
-        if (inActiveBoss && !state.worldBossPrevMode) {
-          const savedPrev = readWbPrev();
-          if (savedPrev && ['farm', 'tower', 'quest'].includes(savedPrev)) {
-            state.worldBossPrevMode = savedPrev;
-          }
-        }
-        if (inActiveBoss && (currentMode === 'tower' || live?.mode === 'tower') && typeof wbBridge.disarmTowerMode === 'function') {
-          wbBridge.disarmTowerMode();
-        }
-        if (shouldPollWb) {
-          state.worldBossNextAt = now + (inActiveBoss ? 3000 : (nearStart ? 5000 : 15000));
-          const wbSt = await wbBridge.getStatus().catch(() => null);
-          if (wbSt && wbSt.ok) {
-            if (wbSt.startsAt && wbSt.endsAt) {
-              const offset = now - (Number(wbSt.serverNow) || now);
-              state.adHocWorldBoss = { startsAt: wbSt.startsAt + offset, endsAt: wbSt.endsAt + offset };
-            }
-            const evId = wbSt.eventId || '';
-            const alreadyDone = Boolean(evId && evId === state.worldBossDoneEventId);
-            if (wbSt.enabled && wbSt.live && !alreadyDone) {
-              if (!state.worldBossPrevMode && ['farm', 'tower', 'quest'].includes(currentMode)) {
-                state.worldBossPrevMode = currentMode;
-                writeWbPrev(currentMode);
-              }
-              if ((currentMode === 'tower' || live?.mode === 'tower') && typeof wbBridge.disarmTowerMode === 'function') {
-                wbBridge.disarmTowerMode();
-              }
-              state.worldBossActiveEventId = evId || state.worldBossActiveEventId || 'active';
-              resetAntiLagTracker();
-              if ((!wbSt.participating || !wbSt.inArena) && !overlayBusy &&
-                  (now - (state.lastWbJoinTryAt || 0) >= 5000) && typeof wbBridge.openAndJoin === 'function') {
-                state.lastWbJoinTryAt = now;
-                await withStealth(() => wbBridge.openAndJoin());
-              }
-              state.worldBossNextAt = now + 3000;
-              setAction('Đang săn Boss Hoàng Kim Thế Giới');
-              return;
-            }
-            if ((!wbSt.live || wbSt.dead || wbLoc.hudEnded) &&
-                (inActiveBoss || state.worldBossPrevMode || wbSt.inArena)) {
-              if (evId) state.worldBossDoneEventId = evId;
-              else if (state.worldBossActiveEventId && state.worldBossActiveEventId !== 'active') {
-                state.worldBossDoneEventId = state.worldBossActiveEventId;
-              }
-              state.worldBossActiveEventId = '';
-              if (typeof wbBridge.finishAndExitArena === 'function') {
-                await wbBridge.finishAndExitArena();
-              } else if (typeof wbBridge.closeArenaIfEnded === 'function') {
-                wbBridge.closeArenaIfEnded();
-              }
-              await sleep(250);
-              if (!live.dead && !overlayBusy) {
-                const afterLoc = wbBridge.getLocalState ? wbBridge.getLocalState() : { inTown: Boolean(wbSt.inTown || live.town) };
-                const prevM = state.worldBossPrevMode || readWbPrev();
-                state.worldBossPrevMode = null;
-                writeWbPrev('');
-                state.lastMapCheckAt = 0;
-                if (prevM && ['farm', 'tower', 'quest'].includes(prevM)) {
-                  const curTodayCnt = Number(state.towerTodayCount) || 0;
-                  const wbTdl = Math.max(0, Math.floor(Number(ap.towerDailyLimit) || 0));
-                  const wbCapTarget = Math.max(1, Math.floor(Number(live?.towerPaidLimit) || 500));
-                  const wbHonorSrvCap = Boolean(wbTdl > 0 && wbTdl <= wbCapTarget && live?.towerDailyCapped === true);
-                  const towerCapBlocked = Boolean(
-                    prevM === 'tower' && ap.towerAfterLimitMode !== 'keep' && (
-                      wbHonorSrvCap ||
-                      (wbTdl > 0 && curTodayCnt >= wbTdl) ||
-                      (ap.towerAntiStuck && state.towerStuckUntil > now)
-                    )
-                  );
-                  const targetPrev = towerCapBlocked ? 'farm' : prevM;
-                  const backBtn = document.getElementById('bBack');
-                  if (targetPrev === 'farm' && afterLoc.inTown && backBtn && isVisible(backBtn)) {
-                    safeClick(backBtn);
-                  } else if (currentMode !== targetPrev || afterLoc.inTown) {
-                    await withStealth(() => switchMode(targetPrev));
-                  }
-                  setAction(towerCapBlocked ? 'Boss HK đã hạ — đủ tháp/nghỉ tháp, về Luyện Công' : 'Boss HK đã hạ — trở lại hoạt động trước đó');
-                  state.worldBossNextAt = now + 5000;
-                  return;
-                }
-              }
-            }
-          }
-        }
-
-        if (inActiveBoss) {
-          resetAntiLagTracker();
-          setAction('Đang săn Boss Hoàng Kim Thế Giới');
-          return;
-        }
       }
 
       // 0b. Ưu tiên tuyệt đối: Trùm Hoàng Kim đang xuất hiện trên bãi luyện công (khóa mục tiêu & không rời bãi 5p)
@@ -2815,58 +2918,51 @@
           return;
         }
         const forceGbMapFix = Boolean(ap.doFieldGoldBoss !== false && live?.goldBoss?.wait === 'map');
-        const isAutoLevel = Boolean(ap.farmAutoByLevel || forceGbMapFix);
-        const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
-        const resolvedMap = isAutoLevel
-          ? (window.VLM_GAME_DATA?.resolveTrainingMapForLevel?.(curLvl) || {
-              zone: Math.min(19, Math.max(0, Math.floor(curLvl / 10))),
-              alt: 0,
-              name: ''
-            })
-          : null;
-        const wantZone = isAutoLevel ? resolvedMap.zone : (Number(ap.farmZone) || 0);
-        const wantAlt = isAutoLevel ? 0 : (Number(ap.farmAlt) || 0);
-        const mapLabel = isAutoLevel
-          ? `Theo cấp Lv.${curLvl}: ${resolvedMap?.name || `Map ${wantZone}:0`}`
-          : `Map ${wantZone}:${wantAlt}`;
-        const matchesAutoFallback = Boolean(
-          isAutoLevel &&
-          state.autoLevelFallback &&
-          state.autoLevelFallback.idealZone === wantZone &&
-          Date.now() - (state.autoLevelFallback.at || 0) < 90000 &&
-          live &&
-          live.zone === state.autoLevelFallback.actualZone &&
-          (Number(live.alt) || 0) === 0
+        const hasExplicitFixedMap = Boolean(
+          ap.farmAutoByLevel === false &&
+          ap.farmMap !== '__AUTO__' &&
+          ap.farmMap !== '__SMART__' &&
+          !ap.farmSmartMap
         );
+        const isAutoLevel = Boolean(!hasExplicitFixedMap || forceGbMapFix);
+        const curLvl = Math.max(1, Number(live?.lvl) || Number(save?.lvl) || 1);
+        if (isAutoLevel) {
+          const actions = window.__VLM_GAME_ACTIONS__;
+          if (live && live.autoMap === false && now - state.lastMapCheckAt > 4000) {
+            state.lastMapCheckAt = now;
+            if (actions && typeof actions.setAutoMap === 'function') {
+              actions.setAutoMap(true);
+            } else {
+              const autoChk = document.getElementById('u20za') || document.getElementById('tMap') || document.getElementById('cAutoMap');
+              if (autoChk && !autoChk.checked) safeClick(autoChk);
+            }
+          }
+          setAction(`Đang Luyện công (Tự đổi theo cấp · Lv.${curLvl}${live?.mapName ? ': ' + live.mapName : ''})${towerSuffix}`);
+          return;
+        }
+        const wantZone = Number(ap.farmZone) || 0;
+        const wantAlt = Number(ap.farmAlt) || 0;
+        const mapLabel = `Map ${wantZone}:${wantAlt}`;
         const alreadyOnMap =
           live &&
           live.zone !== null &&
           !live.town &&
           !live.inDg &&
           !live.inTower &&
-          ((live.zone === wantZone && (Number(live.alt) || 0) === wantAlt) || matchesAutoFallback);
-        const checkIntervalMs = isAutoLevel ? 15 * 1000 : 60 * 1000;
+          live.zone === wantZone &&
+          (Number(live.alt) || 0) === wantAlt;
         if (alreadyOnMap) {
           state.lastMapCheckAt = now;
-          if (isAutoLevel && live.zone === wantZone && (Number(live.alt) || 0) === 0) {
-            state.autoLevelFallback = null;
-          }
           setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
-        } else if (now - state.lastMapCheckAt > checkIntervalMs) {
+        } else if (now - state.lastMapCheckAt > 60 * 1000) {
           state.lastMapCheckAt = now;
           const actions = window.__VLM_GAME_ACTIONS__;
           let switched = false;
           if (actions && typeof actions.selectZone === 'function') {
-            const res = actions.selectZone(wantZone, wantAlt, isAutoLevel);
+            const res = actions.selectZone(wantZone, wantAlt, false);
             if (res && res.ok) {
               switched = true;
-              if (isAutoLevel && res.zone !== wantZone) {
-                state.autoLevelFallback = { idealZone: wantZone, actualZone: res.zone, at: now };
-                setAction(`Luyện công (${res.name || `Map ${res.zone}:0`} — thay cho ${resolvedMap?.name || `Map ${wantZone}:0`})`);
-              } else {
-                state.autoLevelFallback = null;
-                setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
-              }
+              setAction(`Đang Luyện công (${mapLabel})${towerSuffix}`);
             }
           }
           if (!switched && !overlayBusy) {
@@ -2890,7 +2986,7 @@
     const anyActive = ap.autoUseTtsp || ap.autoUseTt || ap.autoUseQht || ap.autoBuyTtsp || ap.autoBuyTt || ap.autoBuyQht;
     if (!anyActive || state.buffBusy) return;
     const lvBuf = readLiveGameState(null);
-    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena) return;
+    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena || isBossHkBusyNow(lvBuf)) return;
     if (!isInGame()) return;
     const bridge = window.__VLM_GAME_BUFFS__;
     if (!bridge || typeof bridge.getState !== 'function' || typeof bridge.useBuffBottle !== 'function') return;
@@ -3103,7 +3199,7 @@
     if (nowWall < (state.dongSonNextCheckAt || 0)) return;
     if (state.txBusy || nowWall < state.txCooldownUntil || state.exitingGame || !isInGame() || isGameTxBusy()) return;
     const lv = readLiveGameState(null);
-    if (!lv || state.inWeeklyBoss || lv.inWb || lv.inVa || lv.inWorldBossArena) return;
+    if (!lv || state.inWeeklyBoss || lv.inWb || lv.inVa || lv.inWorldBossArena || isBossHkBusyNow(lv)) return;
     const act = window.__VLM_GAME_ACTIONS__;
     if (act && typeof act.isTownOnlyActive === 'function' && act.isTownOnlyActive() &&
         typeof act.isTownReady === 'function' && !act.isTownReady()) return;
@@ -3125,7 +3221,7 @@
   async function checkGoldenHarvestEvent() {
     if (!isGoldenHarvestActive() || isManualPaused()) return;
     const lvBuf = readLiveGameState(null);
-    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena) return;
+    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena || isBossHkBusyNow(lvBuf)) return;
     if (state.ghBusy || state.txBusy || Date.now() < state.txCooldownUntil || isGameTxBusy() || state.exitingGame || !isInGame()) return;
 
     const nowWall = Date.now();
@@ -3445,7 +3541,7 @@
     const ap = state.config.autopilot;
     if (!ap.autoRewards || state.rewardsBusy || state.exitingGame || !isInGame()) return;
     const lvBuf = readLiveGameState(null);
-    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena) return;
+    if (state.inWeeklyBoss || lvBuf?.inWb || lvBuf?.inVa || lvBuf?.inWorldBossArena || isBossHkBusyNow(lvBuf)) return;
     const nowWall = Date.now();
     if (nowWall < state.rewardsNextAt) return;
     if (state.txBusy || nowWall < state.txCooldownUntil || isGameTxBusy()) return;

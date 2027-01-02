@@ -984,6 +984,7 @@ window.__VLM_GAME_STATE__ = {
       inTransition: inTransition,
       inVa: inVaNow,
       inWorldBossArena: inWorldBossArena,
+      autoMap: safe(function () { return typeof o !== "undefined" && o ? o.autoMap !== false : true; }, true),
       towerDailyCapped: Boolean((() => {
         const __day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
         const __cid = String((typeof o !== "undefined" && o && (o.characterId || o.name)) || "default");
@@ -1825,6 +1826,28 @@ window.__VLM_GAME_ACTIONS__ = {
         return { ok: true, zone: zStart, alt: aWant, name: zName };
       }
       return { ok: false, reason: "zone_locked_or_unavailable" };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  },
+  setAutoMap: function (enabled) {
+    if (typeof o === "undefined" || !o || !o.fac) return { ok: false, reason: "no_char" };
+    if ((typeof localRewardBusy !== "undefined" && localRewardBusy) ||
+        (typeof localRewardPending === "function" && localRewardPending()) ||
+        (window.localGameStorage && (window.localGameStorage.frozen || window.localGameStorage.pending > 0))) {
+      return { ok: false, reason: "tx_busy" };
+    }
+    try {
+      const want = Boolean(enabled);
+      if (o.autoMap !== want) {
+        o.autoMap = want;
+        if (want && !(typeof localEquipmentSourceActive === "function" && localEquipmentSourceActive()) && typeof Xe === "function") {
+          Xe();
+        }
+        if (typeof $ === "function" && (!window.localGameStorage || !window.localGameStorage.frozen)) $();
+        if (typeof V === "function") V();
+      }
+      return { ok: true, autoMap: o.autoMap !== false };
     } catch (err) {
       return { ok: false, reason: String(err && err.message ? err.message : err) };
     }
